@@ -17,6 +17,10 @@ decides and calls them:
                           its colour stencils leave out the keyline edges (subpaths lying
                           on the keyline band), because the border stencil paints those,
                           and a layer that is only keyline gets no colour stencil.
+                          When the keyline's colour also paints other things (black border +
+                          black lettering), there is no separate border file: that colour's
+                          stencil gets two cut layers, "border" and "contents" (--merge-border),
+                          so one stencil paints both and either can be cut on its own by layer.
   make_cream_stencils.py  an "area" layer + paint layers, and named in playfield.json "cream_stencils"
                           -> "cream base stencil" (whole area less bare wood/inserts/holes)
                           -> "cream touch-up stencil" (only the visible cream)
@@ -85,11 +89,14 @@ def plan(path):
     except ET.ParseError as e:
         return [], f'not readable as SVG ({e})'
     steps = []
+    both = make_stencils.applies(root) and make_layer_stencils.applies(root)
     if make_stencils.applies(root):
-        steps.append((make_stencils, [], make_stencils.KIND))
+        # bordered piece with colours too: a keyline whose colour also paints other things (black
+        # border + black lettering) goes on that colour's stencil as layer "border" - no border file
+        steps.append((make_stencils, ['--merge-border'] if both else [], make_stencils.KIND))
     if make_layer_stencils.applies(root):
-        if steps:   # bordered piece with colours too: colour stencils without the keyline edges
-            steps.append((make_layer_stencils, ['--except-keyline'],
+        if both:    # colour stencils without the keyline edges (border stencil / "border" layer paints them)
+            steps.append((make_layer_stencils, ['--except-keyline', '--merge-border'],
                           'colour stencils for the paint layers (keyline left to the border stencil)'))
         else:
             steps.append((make_layer_stencils, [], make_layer_stencils.KIND))

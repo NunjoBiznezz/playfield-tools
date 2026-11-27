@@ -300,22 +300,16 @@ def split_subpaths(d):
 
 def keyline_band(root):
     """the border-stencil band of a centerline file (centre line +/- half the keyline width),
-    the same band make_stencils.py cuts, or None if there is no centerline layer"""
+    the same band make_stencils.py cuts (same reading of the centre lines: open lines stay
+    lines, parts hidden behind another piece left out), or None if there is no centerline layer"""
     import make_stencils as MS
     from shapely.ops import unary_union
-    cl = MS.find_layer(root, 'centerline')
-    if cl is None: return None
-    m = re.match(r'([\d.]+)', cl.get('data-width', '') or ''); width = float(m.group(1)) if m else 0.06
-    lines = []; nob = []
-    for _id, e, rings in MS.shapes_in(cl, MS.layer_matrix(root, cl)):
-        for r in rings:
-            pg = Polygon(r).buffer(0)
-            if _id.lower().startswith('noborder'): nob.append(pg); continue
-            pm = re.match(r'([\d.]+)', e.get('data-width', '') or '')
-            lines.append((pg, float(pm.group(1)) if pm else width))
-    if not lines: return None
-    band = unary_union([MS.band_of(pg, w / 2 * U) for pg, w in lines])
-    return band.difference(unary_union(nob)) if nob else band
+    C = MS.read_centerline(root)
+    if C is None or not C.lines: return None
+    hid = MS.hidden_parts(root, C.lines, MS.keyline_layers(root, C.lines, C.noborder))
+    band = unary_union([b if h is None else b.difference(h) for b, h in
+                        ((MS.band_of(pg, w / 2 * U), h) for (pg, w), h in zip(C.lines, hid))])
+    return band.difference(unary_union(C.noborder)) if C.noborder else band
 
 # ----------------------------------------------------------------- main
 KIND = 'flat-colour layers: one stencil per paint layer (+ area mask if there is an "area" layer)'
@@ -355,16 +349,15 @@ def build_parser():
     ap.add_argument('--outdir')
     ap.add_argument('--except-keyline', action='store_true',
                     help='file also has a centerline: leave out the keyline edges (the border stencil paints them)')
+    ap.add_argument('--merge-border', action='store_true',
+                    help='with --except-keyline: a keyline whose colour layer has other paint too goes on that colour stencil as layer "border"')
+    ap.add_argument('--overlap', type=float, default=0.005, help='border layer: extra past each side of the line (same as make_stencils.py)')
+    ap.add_argument('--width', type=float, help='border layer: keyline width override (same as make_stencils.py)')
     return ap
 
-def prepare(a, generator='make_layer_stencils.py'):
-    """Read the source SVG and lay out its sheets: the paint layers (black last; with
-    a.except_keyline the keyline parts left out), the area outline, the trim lines, the 3
-    registration marks and their windows, and the sheet size. Returns a namespace with all of
-    it plus write(), which writes one sheet in that frame - so every sheet of a piece, from
-    this script or another (make_cream_stencils.py), gets the SAME marks. None if there is
-    nothing to paint."""
-    root = ET.parse(a.svg).getroot()
+def read_layers(root, quiet=False):
+    """The source's layers: paint layers as (label, fill, paths) in file order, the area outline
+    paths, the trim lines and the holes (posts left out)."""
     layers = []; area = None; trim_src = []; hole_src = []
     for g in root.iter(f'{{{SVG_NS}}}g'):
         if g.get(f'{{{INK}}}groupmode') != 'layer': continue
@@ -382,11 +375,11 @@ def prepare(a, generator='make_layer_stencils.py'):
             continue
         if lab.lower().startswith('trim'):
             if g.get('transform') or any(p.get('transform') for p in paths):
-                print('  WARNING: trim layer/path has a transform - apply it in Inkscape (Path > Object to Path / ungroup) so the line is in file units')
+                (quiet or print('  WARNING: trim layer/path has a transform - apply it in Inkscape (Path > Object to Path / ungroup) so the line is in file units'))
             for p in paths:
                 lab_p = (p.get(f'{{{INK}}}label') or p.get('id') or 'trim').strip()
                 subs = trim_paths(p.get('d'))
-                if not subs: print(f'  WARNING: trim path {p.get("id")} has no segments - skipped')
+                if not subs and not quiet: print(f'  WARNING: trim path {p.get("id")} has no segments - skipped')
                 for k, sp in enumerate(subs):
                     trim_src.append((lab_p if len(subs) == 1 else f'{lab_p} part {k + 1}', sp))
             continue
@@ -395,45 +388,78 @@ def prepare(a, generator='make_layer_stencils.py'):
         m = re.search(r'fill:\s*(#[0-9a-fA-F]{3,6})', paths[0].get('style', '')) or re.search(r'(#[0-9a-fA-F]{6})', paths[0].get('fill', ''))
         if m: fill = m.group(1)
         layers.append((lab, fill, paths))
+
+    return layers, area, trim_src, hole_src
+
+def strip_keyline(root, layers, quiet=False):
+    """For a file that also has a centerline: the paint layers with the parts that ARE keyline
+    left out (see prepare). A layer that is only keyline is dropped."""
+    # the file also has a centerline: make_stencils.py's border stencil paints the keyline,
+    # so leave out the parts of a layer that ARE keyline: a filled piece of the layer that lies
+    # inside the keyline band, and the subpaths that outline it. (Colour areas whose edges run
+    # under a keyline are kept - only shapes that are the band itself go.) Subpaths are kept or
+    # dropped whole - nothing is booleaned, nodes stay as drawn.
+    from make_stencils import path_to_rings
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    band = keyline_band(root)
+    if band is not None:
+        near = band.buffer(2.0)
+        kept_layers = []
+        for lab, fill, paths in layers:
+            poly = evenodd_poly(' '.join(p.get('d') for p in paths))
+            comps = [c for c in getattr(poly, 'geoms', [poly]) if c.area > 1.0]
+            key = [c for c in comps if c.difference(near).area < 0.02 * c.area]
+            if not key: kept_layers.append((lab, fill, paths)); continue
+            key_edges = unary_union([c.boundary for c in key]).buffer(1.5)
+            new_paths = []; dropped = 0
+            for i, p in enumerate(paths):
+                keep = []; before = dropped
+                for sub in split_subpaths(p.get('d')):
+                    rings = [r for r in path_to_rings(sub) if len(r) > 2]
+                    lines = [LineString(list(r) + [r[0]]) for r in rings]
+                    if lines and all(L.difference(key_edges).length < 0.02 * L.length for L in lines): dropped += 1
+                    else: keep.append(sub)
+                if keep and dropped == before: new_paths.append(p)          # untouched: keep it exactly as drawn
+                elif keep:
+                    new_paths.append(ET.Element(f'{{{SVG_NS}}}path', {'id': p.get('id') or f'{lab}-{i + 1}', 'd': ' '.join(keep)}))
+            if dropped and not quiet: print(f'  {lab}: {dropped} keyline outline(s) left out (painted by the border stencil or the "border" layer)')
+            if new_paths: kept_layers.append((lab, fill, new_paths))
+            elif not quiet: print(f'  {lab}: only keyline - no stencil needed (the border stencil paints it)')
+        layers = kept_layers
+    return layers
+
+def merged_border_layers(root, width=None):
+    """Keyline colours that go on their colour stencil as a layer "border" (--merge-border): the
+    paint layers a keyline is drawn in (make_stencils.keyline_layers) that still have paint of
+    their own once the keyline is left out (e.g. black lettering inside a black border). A colour
+    that is only keyline keeps its separate border stencil. Worked out from the file - nothing
+    is listed."""
+    import make_stencils as MS
+    C = MS.read_centerline(root, width)
+    if C is None or not C.lines: return set()
+    keyed = {h[0] for h in MS.keyline_layers(root, C.lines, C.noborder) if h}
+    layers = strip_keyline(root, read_layers(root, quiet=True)[0], quiet=True)
+    return keyed & {lab for lab, _, _ in layers}
+
+def prepare(a, generator='make_layer_stencils.py'):
+    """Read the source SVG and lay out its sheets: the paint layers (black last; with
+    a.except_keyline the keyline parts left out), the area outline, the trim lines, the 3
+    registration marks and their windows, and the sheet size. Returns a namespace with all of
+    it plus write(), which writes one sheet in that frame - so every sheet of a piece, from
+    this script or another (make_cream_stencils.py), gets the SAME marks. None if there is
+    nothing to paint."""
+    root = ET.parse(a.svg).getroot()
+    layers, area, trim_src, hole_src = read_layers(root)
     if not layers: sys.exit('no colour layers found')
     layers.sort(key=lambda L: L[0].lower() == 'black')          # black always last
-
     if a.except_keyline:
-        # the file also has a centerline: make_stencils.py's border stencil paints the keyline,
-        # so leave out the parts of a layer that ARE keyline: a filled piece of the layer that lies
-        # inside the keyline band, and the subpaths that outline it. (Colour areas whose edges run
-        # under a keyline are kept - only shapes that are the band itself go.) Subpaths are kept or
-        # dropped whole - nothing is booleaned, nodes stay as drawn.
-        from make_stencils import path_to_rings
-        from shapely.geometry import LineString
-        from shapely.ops import unary_union
-        band = keyline_band(root)
-        if band is not None:
-            near = band.buffer(2.0)
-            kept_layers = []
-            for lab, fill, paths in layers:
-                poly = evenodd_poly(' '.join(p.get('d') for p in paths))
-                comps = [c for c in getattr(poly, 'geoms', [poly]) if c.area > 1.0]
-                key = [c for c in comps if c.difference(near).area < 0.02 * c.area]
-                if not key: kept_layers.append((lab, fill, paths)); continue
-                key_edges = unary_union([c.boundary for c in key]).buffer(1.5)
-                new_paths = []; dropped = 0
-                for i, p in enumerate(paths):
-                    keep = []; before = dropped
-                    for sub in split_subpaths(p.get('d')):
-                        rings = [r for r in path_to_rings(sub) if len(r) > 2]
-                        lines = [LineString(list(r) + [r[0]]) for r in rings]
-                        if lines and all(L.difference(key_edges).length < 0.02 * L.length for L in lines): dropped += 1
-                        else: keep.append(sub)
-                    if keep and dropped == before: new_paths.append(p)          # untouched: keep it exactly as drawn
-                    elif keep:
-                        new_paths.append(ET.Element(f'{{{SVG_NS}}}path', {'id': p.get('id') or f'{lab}-{i + 1}', 'd': ' '.join(keep)}))
-                if dropped: print(f'  {lab}: {dropped} keyline outline(s) left out (painted by the border stencil)')
-                if new_paths: kept_layers.append((lab, fill, new_paths))
-                else: print(f'  {lab}: only keyline - no stencil needed (the border stencil paints it)')
-            layers = kept_layers
+        # the file also has a centerline: make_stencils.py's border stencil paints the keyline
+        layers = strip_keyline(root, layers)
         if not layers:
             print('  nothing to paint outside the keyline - no colour stencils'); return None
+    # keyline colours that go on their own colour stencil as layer "border"
+    merged = merged_border_layers(root, getattr(a, 'width', None)) if (getattr(a, 'merge_border', False) and a.except_keyline) else set()
 
     # geometry for bounds / reporting
     geo = {lab: evenodd_poly(' '.join(p.get('d') for p in ps)) for lab, _, ps in layers}
@@ -441,6 +467,11 @@ def prepare(a, generator='make_layer_stencils.py'):
     for g in geo.values(): allg = allg.union(g)
     area_d = ' '.join(p.get('d') for p in area) if area else None
     if area_d: allg = allg.union(evenodd_poly(area_d))
+    if a.except_keyline:
+        # the keyline is part of the piece even when another stencil (or the "border" layer)
+        # cuts it: keep the marks, windows and trim run-outs clear of it
+        kb = keyline_band(root)
+        if kb is not None: allg = allg.union(kb.buffer(getattr(a, 'overlap', 0.005) * U))
     minx, miny, maxx, maxy = allg.bounds
 
     # registration marks: three corners (top-left, top-right, bottom-left), outside the art
@@ -522,9 +553,12 @@ def prepare(a, generator='make_layer_stencils.py'):
     outline = (f'<g inkscape:groupmode="layer" id="outline" inkscape:label="outline (reference - no cut)">'
                f'<path fill="none" stroke="#999" stroke-width="0.6" d="{area_d}"/></g>\n') if area_d else ''
 
-    def write(step, kind, cut_paths, nodes, note, colour, pieces, with_trims=True, extra=(), with_outline=True):
+    def write(step, kind, cut_paths, nodes, note, colour, pieces, with_trims=True, extra=(), with_outline=True, cut_layers=()):
         """Write one sheet: cut layer (openings, trim lines, mark windows, extra windows), pen
-        layer (mark crosses) and, if wanted, the reference outline. Prints its node count."""
+        layer (mark crosses) and, if wanted, the reference outline. cut_layers: more cut layers
+        before "cut", as (id, label, [(path id, d)]) - e.g. "border" and "contents" on a colour
+        stencil that also paints the keyline; select them by layer in Silhouette Studio.
+        Prints its node count."""
         fn = os.path.join(outdir, f'{stem} - {step} {kind}.svg')
         cut = '\n'.join(f'<path id="{pid}" fill="{colour}" fill-opacity="0.45" fill-rule="evenodd" stroke="#000" stroke-width="0.8" d="{d}"/>'
                         for pid, d in cut_paths)
@@ -543,6 +577,9 @@ def prepare(a, generator='make_layer_stencils.py'):
                f'{note} Cut layer "cut"; draw layer "pen (Tool 2) - registration" with the pen' +
                ('; the outline layer is reference only (No Cut). -->\n' if with_outline and outline else '. -->\n') +
                (outline if with_outline else '') +
+               ''.join(f'<g inkscape:groupmode="layer" id="{lid}" inkscape:label="{llab}">\n' + '\n'.join(
+                   f'<path id="{pid}" fill="{colour}" fill-opacity="0.45" fill-rule="evenodd" stroke="#000" stroke-width="0.8" d="{d}"/>'
+                   for pid, d in lps) + '\n</g>\n' for lid, llab, lps in cut_layers) +
                f'<g inkscape:groupmode="layer" id="cut" inkscape:label="cut">\n{cut}\n</g>\n'
                f'<g inkscape:groupmode="layer" id="pen" inkscape:label="pen (Tool 2) - registration">\n{pen}\n</g>\n</svg>\n')
         open(fn, 'w').write(svg)
@@ -608,7 +645,21 @@ def main(argv=None):
         g = geo[lab]; polys = [q for q in getattr(g, 'geoms', [g]) if q.area > 0.001 * U * U]   # ignore hairline slivers
         holes = sum(len(p.interiors) for p in polys if p.geom_type == 'Polygon')
         pieces = f'{len(polys)} opening(s)' + (f', {holes} loose film island(s) inside openings - keep them on transfer tape' if holes else '')
-        write(step, f'{lab} stencil', cps, nodes, f'Paint {lab} through the openings.', fill, pieces)
+        if lab in P.merged:
+            # this colour also paints the keyline: the border band (as make_stencils.py cuts it)
+            # goes on this sheet as its own layer "border", the rest as layer "contents"
+            import make_stencils as MS
+            root = ET.parse(a.svg).getroot()
+            ms_a = MS.build_parser().parse_args([a.svg, '--overlap', str(a.overlap)] + (['--width', str(a.width)] if a.width else []))
+            C = MS.read_centerline(root, ms_a.width)
+            bd, bk, bnote = next((d, k, n) for L, _, d, k, n, _ in MS.border_bands(root, ms_a, C, MS.alignment_windows(root, ms_a, C.area)) if L == lab)
+            write(step, f'{lab} stencil', [], bk + nodes,
+                  f'Paint {lab} through the openings. Two cut layers: "border" = the keyline ({bnote}) and '
+                  f'"contents" = the rest of the {lab}; cut both, or pick one by layer.', fill,
+                  f'border {bk} + contents {nodes} nodes; contents {pieces}',
+                  cut_layers=[('border', 'border', [('border', bd)]), ('contents', 'contents', cps)])
+        else:
+            write(step, f'{lab} stencil', cps, nodes, f'Paint {lab} through the openings.', fill, pieces)
         step += 1
 
 if __name__ == '__main__':

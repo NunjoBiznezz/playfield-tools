@@ -20,6 +20,11 @@ throw-away outputs - remake them from the source instead of editing them.
                                <colour> is the name of the paint layer the keyline is
                                drawn in, found by matching the band against the file's
                                paint layers (nothing is typed in): "border (blue) stencil".
+                               With --merge-border (make_all_stencils.py does this for a
+                               piece with paint layers too) a keyline colour that also paints
+                               other things - a black border round black lettering - gets no
+                               border file: make_layer_stencils.py puts the same cut on that
+                               colour's stencil as layer "border".
                                Keylines in two colours give one border file per colour.
                                A centre line with no paint drawn on it (a file with only
                                a centerline layer) gives plain "border stencil".
@@ -42,6 +47,9 @@ Source SVG conventions (300 units = 1 inch)
                                            a closed path with id "noborder..." marks a
                                            region with no border (keyline stops there,
                                            e.g. under a saucer ring); it is not an area
+  <g inkscape:label="trim ...">  cut-only lines (e.g. the film outline of a piece split
+                  into parts to fit the 12in roll), copied as drawn into the cut layer
+                  of the area stencil and the border stencil(s); no transforms
   <g id="holes">  registration marks: groups "postN" (11/32in outline + screw hole)
                   and paths "holeN"
 
@@ -67,10 +75,11 @@ Options (all in inches)
 Needs: Python 3.9+, numpy, shapely - all in the shared environment (bash scripts/setup.sh)
 """
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import use_venv  # shared Python environment
+from types import SimpleNamespace
 import argparse, math, os, re, sys
 import xml.etree.ElementTree as ET
 import numpy as np
-from shapely.geometry import Polygon, Point
+from shapely.geometry import Polygon, Point, LineString
 from shapely.ops import unary_union
 
 U = 300.0                      # SVG units per inch
@@ -119,10 +128,13 @@ def _bez(p0, p1, p2, p3, n):
     p0, p1, p2, p3 = map(np.asarray, (p0, p1, p2, p3))
     return list(map(tuple, (1 - t)**3 * p0 + 3 * (1 - t)**2 * t * p1 + 3 * (1 - t) * t**2 * p2 + t**3 * p3))
 
-def path_to_rings(d, step=0.5):
-    """SVG path data -> list of closed point lists (dense samples)"""
+def path_to_rings(d, step=0.5, with_closed=False):
+    """SVG path data -> list of point lists (dense samples), one per subpath. with_closed: list of
+    (points, closed) instead - closed when the subpath ends with Z or comes back to its start
+    (within 0.5 units); an open subpath is a line, not an outline."""
     tok = _num_tokens(d); i = 0; cmd = None
     rings = []; cur = []; pos = (0.0, 0.0); start = (0.0, 0.0); lastc = None; lastq = None
+    shut = []                                    # per finished ring: ended with Z?
     def nxt():
         """Next number in the path data."""
         nonlocal i; v = float(tok[i]); i += 1; return v
@@ -135,10 +147,10 @@ def path_to_rings(d, step=0.5):
         rel = cmd.islower(); C = cmd.upper()
         ox, oy = pos if rel else (0.0, 0.0)
         if C == 'Z':
-            if cur: rings.append(cur)
+            if cur: rings.append(cur); shut.append(True)
             cur = []; pos = start; lastc = lastq = None; continue
         if C == 'M':
-            if cur: rings.append(cur)
+            if cur: rings.append(cur); shut.append(False)
             pos = (ox + nxt(), oy + nxt()); start = pos; cur = [pos]; cmd = 'l' if rel else 'L'; lastc = lastq = None; continue
         if C == 'L':
             pos = (ox + nxt(), oy + nxt()); cur.append(pos); lastc = lastq = None
@@ -162,7 +174,9 @@ def path_to_rings(d, step=0.5):
         elif C == 'A':
             rx, ry, phi, fa, fs = nxt(), nxt(), nxt(), int(nxt()), int(nxt())
             p = (ox + nxt(), oy + nxt()); cur += _arc_points(pos, rx, ry, phi, fa, fs, p); pos = p; lastc = lastq = None
-    if cur: rings.append(cur)
+    if cur: rings.append(cur); shut.append(False)
+    if with_closed:
+        return [(r, z or math.dist(r[0], r[-1]) < 0.5) for r, z in zip(rings, shut) if len(r) > 2]
     return [r for r in rings if len(r) > 2]
 
 def parse_transform(t):
@@ -301,8 +315,62 @@ def buf(g, d):
 def band_of(pg, half):
     """keyline band = centre line +/- half. Mitre joins, so sharp tips stay sharp
     (round joins cut the point off a banner tip); curves are many small segments,
-    so they come out the same as before."""
+    so they come out the same as before. An open centre line (a LineString) gets a band
+    along it with square-cut ends - its two ends are never joined up."""
+    if pg.geom_type == 'LineString':
+        return pg.buffer(half, cap_style=2, join_style=2, mitre_limit=10)
     return pg.buffer(half, join_style=2, mitre_limit=10).difference(pg.buffer(-half, join_style=2, mitre_limit=10))
+
+def paint_shapes(root):
+    """The paint layers as (name, fill colour, filled shape), by the same rules as the colour
+    stencils (make_layer_stencils.paint_layers)."""
+    import make_layer_stencils as LS
+    wanted = set(LS.paint_layers(root)); layers = []
+    for g in root.iter(f'{{{SVG_NS}}}g'):
+        if g.get(f'{{{INK}}}groupmode') != 'layer': continue
+        lab = (g.get(f'{{{INK}}}label') or g.get('id') or '').strip()
+        if lab not in wanted: continue
+        shape = Polygon(); fill = None
+        for _id, e, rings in shapes_in(g, layer_matrix(root, g)):
+            one = Polygon()                          # one path, filled the even-odd way
+            for r in rings: one = one.symmetric_difference(Polygon(r).buffer(0))
+            shape = shape.union(one)
+            if fill is None:
+                m = re.search(r'fill:\s*(#[0-9a-fA-F]{3,6})', e.get('style', '') or '') or re.search(r'(#[0-9a-fA-F]{3,6})', e.get('fill', '') or '')
+                if m: fill = m.group(1)
+        layers.append((lab, fill or '#888', shape))
+    return layers
+
+HIDDEN_IN = 0.25     # a line counts as hidden inside another outline when less than this much of it is painted there ...
+SHOWN_OUT = 0.6      # ... while at least this much of it is painted outside that outline
+
+def hidden_parts(root, lines, found=None):
+    """Where does a keyline pass BEHIND another piece? Centre lines are often drawn in full (a back
+    star's lines run on under the front star), but the art only paints the part you can see. For
+    every centre line, and every OTHER closed centre line, look at the line's own colour (the layer
+    keyline_layers found for it) in two places: inside the other outline (out to that outline's
+    painted edge) and outside it. Painted outside but (almost) not inside means the line goes
+    behind that piece there, so its band stops at the piece's edge. Worked out from the art -
+    nothing to mark in the file. Returns, per line, the region to leave out of its band (or None)."""
+    if found is None: found = keyline_layers(root, lines, [])
+    shapes = {lab: shp for lab, _, shp in paint_shapes(root)}
+    cores = [band_of(pg, w / 2 * U) for pg, w in lines]
+    regions = [pg.buffer(w / 2 * U, join_style=2, mitre_limit=10) if pg.geom_type == 'Polygon' else None for pg, w in lines]
+    out = []
+    for i, (hit, core) in enumerate(zip(found, cores)):
+        hide = []
+        shape = shapes.get(hit[0]) if hit else None
+        if shape is not None and core.area > 0:
+            for j, R in enumerate(regions):
+                if j == i or R is None: continue
+                inside = core.intersection(R).difference(cores[j])
+                outside = core.difference(R)
+                if inside.area < 0.05 * core.area or outside.area < 0.05 * core.area: continue
+                if (shape.intersection(inside).area < HIDDEN_IN * inside.area and
+                        shape.intersection(outside).area >= SHOWN_OUT * outside.area):
+                    hide.append(R)
+        out.append(unary_union(hide) if hide else None)
+    return out
 
 LINE_SHARE = 0.5     # a layer is a line on a keyline when at least this much of its paint near the band is inside it
 MIN_COVER = 0.1      # ... and it covers at least this much of the band (the rest may be hidden under another piece)
@@ -320,21 +388,7 @@ def keyline_layers(root, lines, noborder):
     width on each side: a line keeps most of its paint inside the band (LINE_SHARE or more), a
     flat area only about a third. Of the layers that pass, the most line-like one wins; a
     line that is partly hidden under another piece still counts (MIN_COVER)."""
-    import make_layer_stencils as LS                 # the same paint-layer rules as the colour stencils
-    wanted = set(LS.paint_layers(root)); layers = []
-    for g in root.iter(f'{{{SVG_NS}}}g'):
-        if g.get(f'{{{INK}}}groupmode') != 'layer': continue
-        lab = (g.get(f'{{{INK}}}label') or g.get('id') or '').strip()
-        if lab not in wanted: continue
-        shape = Polygon(); fill = None
-        for _id, e, rings in shapes_in(g, layer_matrix(root, g)):
-            one = Polygon()                          # one path, filled the even-odd way
-            for r in rings: one = one.symmetric_difference(Polygon(r).buffer(0))
-            shape = shape.union(one)
-            if fill is None:
-                m = re.search(r'fill:\s*(#[0-9a-fA-F]{3,6})', e.get('style', '') or '') or re.search(r'(#[0-9a-fA-F]{3,6})', e.get('fill', '') or '')
-                if m: fill = m.group(1)
-        layers.append((lab, fill or '#888', shape))
+    layers = paint_shapes(root)
     nob = unary_union(noborder) if noborder else None
     out = []
     for pg, w in lines:
@@ -370,38 +424,48 @@ def build_parser():
     ap.add_argument('--min-window', type=float, default=0.25)
     ap.add_argument('--windows', default=None)
     ap.add_argument('--only', choices=['area', 'mask', 'border'])
+    ap.add_argument('--merge-border', action='store_true',
+                    help='a keyline whose colour layer has other paint too goes on that colour stencil (layer "border"), no border file')
     ap.add_argument('--outdir')
     return ap
 
-def main(argv=None):
-    """Make the area stencil, area mask and border stencil for one source SVG: read the centre
-    lines and the holes, pick the alignment windows, build each shape and write it."""
-    a = build_parser().parse_args(argv)
-
-    ET.register_namespace('', SVG_NS); ET.register_namespace('inkscape', INK)
-    tree = ET.parse(a.svg); root = tree.getroot()
+def read_centerline(root, width_opt=None):
+    """The centre lines of a bordered piece: its centerline layer, the keyline width (width_opt,
+    else the layer's data-width, else 0.06in), the closed paths as areas, the noborder regions
+    and the lines as (polygon, width in inches). None if there is no centerline layer."""
     cl = find_layer(root, 'centerline')
-    if cl is None: sys.exit('No layer with id "centerline" found in ' + a.svg)
-    width = a.width
+    if cl is None: return None
+    width = width_opt
     if width is None:
         m = re.match(r'([\d.]+)\s*(in)?', cl.get('data-width', '') or '')
         width = float(m.group(1)) if m else 0.06
     M0 = layer_matrix(root, cl)
     areas = []; noborder = []; lines = []        # lines: (polygon, keyline width in inches)
     for _id, _e, rings in shapes_in(cl, M0):
-        for r in rings:
+        tag = _e.tag.split('}')[-1]
+        closed = [c for _, c in path_to_rings(_e.get('d', ''), with_closed=True)] if tag == 'path' else [True] * len(rings)
+        for r, shut in zip(rings, closed):
             # a closed path whose id starts with "noborder" is not an area: no border is
             # painted inside it (e.g. where a saucer ring sits on top of the keyline)
             if _id.lower().startswith('noborder'): noborder.append(Polygon(r).buffer(0)); continue
-            pg = Polygon(r).buffer(0); areas.append(pg)
             # a path may carry its own data-width (e.g. a card outline inside an arrow)
             pm = re.match(r'([\d.]+)\s*(in)?', _e.get('data-width', '') or '')
-            lines.append((pg, float(pm.group(1)) if (pm and a.width is None) else width))
-    if not areas: sys.exit('The centerline layer has no closed paths.')
-    area = unary_union(areas)
+            w = float(pm.group(1)) if (pm and width_opt is None) else width
+            if shut:
+                pg = Polygon(r).buffer(0); areas.append(pg); lines.append((pg, w))
+            else:
+                # an open path (e.g. the lower half of the QUEEN card's border, ending on the card's
+                # sides) is a line only: no area, and its two ends are NOT joined across the art
+                lines.append((LineString([tuple(p) for p in r]), w))
+    return SimpleNamespace(cl=cl, width=width, areas=areas, noborder=noborder, lines=lines,
+                           area=unary_union(areas) if areas else None)
 
-    # registration marks
-    marks = []                                   # (id, kind, polygon, circle-or-None)
+
+def alignment_windows(root, a, area):
+    """Round alignment windows over the holes of the "holes" layer that lie inside the area
+    (posts never; --windows picks them by id, "none" = no windows): (cx, cy, r) each,
+    --window-margin smaller than the hole."""
+    marks = []                                   # (id, polygon, circle-or-None)
     hl = find_layer(root, 'holes')
     if hl is not None:
         Mh = layer_matrix(root, hl)
@@ -410,15 +474,63 @@ def main(argv=None):
                 P = np.asarray(r); cx, cy, rr, dev = fitcircle(P)
                 circ = (cx, cy, rr) if dev < max(1.0, 0.03 * rr) else None
                 marks.append((_id, Polygon(P).buffer(0), circ))
-
-    # alignment windows
     if a.windows == 'none': wanted = []
     elif a.windows:
         ids = [x.strip() for x in a.windows.split(',')]
         wanted = [m for m in marks if m[0] in ids and m[2]]
     else:
         wanted = [m for m in marks if m[2] and not m[0].lower().startswith('post') and 2 * m[2][2] >= a.min_window * U and area.contains(Point(m[2][:2]))]
-    windows = [(c[0], c[1], c[2] - a.window_margin * U) for _, _, c in wanted if c[2] - a.window_margin * U > 3]
+    return [(c[0], c[1], c[2] - a.window_margin * U) for _, _, c in wanted if c[2] - a.window_margin * U > 3]
+
+
+def border_bands(root, a, C, windows):
+    """The border cut, one per keyline colour: list of (layer name or None, fill, path d, nodes,
+    note, number of lines). Every centre line gets its own band (nested lines, e.g. a card inside
+    an arrow or a ring inside a banner, each keep their keyline at their own width); the colour is
+    the paint layer the keyline is drawn in (keyline_layers); centre lines with no paint on them
+    come back with name None ("border stencil")."""
+    lines, noborder, area = C.lines, C.noborder, C.area
+    bands = [band_of(pg, (w / 2 + a.overlap) * U) for pg, w in lines]
+    found = keyline_layers(root, lines, noborder)
+    # a line that passes behind another piece stops at that piece's edge (hidden_parts)
+    bands = [b if h is None else b.difference(h) for b, h in zip(bands, hidden_parts(root, lines, found))]
+    nob = unary_union(noborder) if noborder else None
+    island = area.difference(unary_union(bands) if nob is None else unary_union(bands).difference(nob))
+    inner = []
+    for cx, cy, r in windows:
+        Wn = Point(cx, cy).buffer(r, quad_segs=64)
+        if island.buffer(-0.5).contains(Wn): inner.append(circ_d(cx, cy, r))
+    groups = {}                                  # layer name (None = not drawn) -> [fill, bands, widths, shares]
+    for hit, b, (_, w) in zip(found, bands, lines):
+        grp = groups.setdefault(hit[0] if hit else None, [hit[1] if hit else '#888', [], [], []])
+        grp[1].append(b); grp[2].append(w); grp[3].append(hit[2] if hit else 0.0)
+    out = []
+    for lab, (fill, bs, wds, shares) in groups.items():
+        band = unary_union(bs)
+        if nob is not None: band = band.difference(nob)
+        d, k = geom_to_d(band)
+        wtxt = ', '.join(f'{w}in' for w in sorted(set(round(w, 4) for w in wds)))
+        out.append((lab, fill, ' '.join([d] + inner), k + 4 * len(inner),
+                    f'Band = centre line +/- half the line ({wtxt}) + {a.overlap}in overlap each side.'
+                    + (f' Keyline colour = layer "{lab}".' if lab else ''), len(bs)))
+    return out
+
+
+def main(argv=None):
+    """Make the area stencil, area mask and border stencil for one source SVG: read the centre
+    lines and the holes, pick the alignment windows, build each shape and write it. With
+    --merge-border a keyline whose colour layer also has other paint gets no border file: it goes
+    on that colour's stencil as a layer "border" (make_layer_stencils.py --merge-border)."""
+    a = build_parser().parse_args(argv)
+
+    ET.register_namespace('', SVG_NS); ET.register_namespace('inkscape', INK)
+    tree = ET.parse(a.svg); root = tree.getroot()
+    C = read_centerline(root, a.width)
+    if C is None: sys.exit('No layer with id "centerline" found in ' + a.svg)
+    if not C.areas: sys.exit('The centerline layer has no closed paths.')
+    area, lines, width = C.area, C.lines, C.width
+    hl = find_layer(root, 'holes')
+    windows = alignment_windows(root, a, area)
 
     def with_windows(shape):
         """cut outline + windows; a window that crosses the edge becomes part of the outline"""
@@ -455,6 +567,20 @@ def main(argv=None):
     ref = re.sub(r'\sid="holes"', ' id="holes-ref"', ref, count=1)
     ref = re.sub(r'label="[^"]*"', 'label="holes (reference - no cut)"', ref, count=1)
 
+    # trim lines (source layer whose label starts with "trim"): cut only, never painted - e.g. the
+    # film outline of a piece that is too big for one sheet and is split into parts. Copied as drawn
+    # (keep the layer and paths free of transforms) into the "cut" layer of the area stencil and
+    # the border stencil(s); the area mask gets none (it is cut on its own outline).
+    trims = []
+    tl = find_layer(root, 'trim')
+    if tl is not None and tl.get(f'{{{INK}}}groupmode') == 'layer':
+        for p in tl.iter(f'{{{SVG_NS}}}path'):
+            if p.get('transform') or tl.get('transform'):
+                print('  WARNING: trim layer/path has a transform - apply it in Inkscape so the line is in file units')
+            if p.get('d'): trims.append(p.get('d'))
+    trim_svg = ''.join(f'<path id="trim-line-{i + 1}" fill="none" stroke="#0050ff" stroke-width="1" d="{d}"/>'
+                       for i, d in enumerate(trims))
+
     def write(kind, d, nodes, note, colour):
         """Write one output file (layer 'cut' with the path + the holes reference layer) and
         print its node count."""
@@ -463,7 +589,8 @@ def main(argv=None):
                f'<!-- {stem} - {kind}. Generated by make_stencils.py. 300 units = 1 in. {note} '
                f'Cut layer "cut" only; "holes (reference - no cut)" is for lining up. -->\n'
                f'<g inkscape:groupmode="layer" id="cut" inkscape:label="cut"><path id="{re.sub("[^A-Za-z0-9]+", "-", kind).strip("-")}" '
-               f'fill="{colour}" fill-opacity="0.35" fill-rule="evenodd" stroke="#000" stroke-width="1" d="{d}"/></g>\n'
+               f'fill="{colour}" fill-opacity="0.35" fill-rule="evenodd" stroke="#000" stroke-width="1" d="{d}"/>'
+               f'{"" if kind == "area mask" else trim_svg}</g>\n'
                f'{ref}\n</svg>\n')
         open(fn, 'w').write(svg)
         minx, miny, maxx, maxy = area.bounds
@@ -479,32 +606,17 @@ def main(argv=None):
         d, k, _ = with_windows(buf(area, a.mask_grow * U))
         write('area mask', d, k, f'Mask = centre line grown {a.mask_grow}in.', '#f6e39c')
     if a.only in (None, 'border'):
-        # every centre line gets its own band (nested lines, e.g. a card inside an
-        # arrow or a ring inside a banner, each keep their keyline at their own width)
-        bands = [band_of(pg, (w / 2 + a.overlap) * U) for pg, w in lines]
-        nob = unary_union(noborder) if noborder else None
-        island = area.difference(unary_union(bands) if nob is None else unary_union(bands).difference(nob))
-        inner = []
-        for cx, cy, r in windows:
-            Wn = Point(cx, cy).buffer(r, quad_segs=64)
-            if island.buffer(-0.5).contains(Wn): inner.append(circ_d(cx, cy, r))
-        # one border file per keyline colour. The colour is the paint layer the keyline is
-        # drawn in (keyline_layers); centre lines with no paint on them go in "border stencil".
-        found = keyline_layers(root, lines, noborder)
-        groups = {}                                  # layer name (None = not drawn) -> [fill, bands, widths, shares]
-        for hit, b, (_, w) in zip(found, bands, lines):
-            grp = groups.setdefault(hit[0] if hit else None, [hit[1] if hit else '#888', [], [], []])
-            grp[1].append(b); grp[2].append(w); grp[3].append(hit[2] if hit else 0.0)
-        for lab, (fill, bs, wds, shares) in groups.items():
-            band = unary_union(bs)
-            if nob is not None: band = band.difference(nob)
-            d, k = geom_to_d(band)
-            wtxt = ', '.join(f'{w}in' for w in sorted(set(round(w, 4) for w in wds)))
-            if lab: print(f'  keyline drawn in layer "{lab}" ({len(bs)} line(s))')
-            else: print(f'  {len(bs)} centre line(s) with no paint layer on them - plain "border stencil"')
-            write(f'border ({lab.replace("/", "-")}) stencil' if lab else 'border stencil', ' '.join([d] + inner), k + 4 * len(inner),
-                  f'Band = centre line +/- half the line ({wtxt}) + {a.overlap}in overlap each side.'
-                  + (f' Keyline colour = layer "{lab}".' if lab else ''), fill)
+        merged = set()
+        if a.merge_border:
+            import make_layer_stencils as LS
+            merged = LS.merged_border_layers(root, a.width)
+        for lab, fill, d, k, note, n in border_bands(root, a, C, windows):
+            if lab in merged:
+                print(f'  keyline drawn in layer "{lab}" ({n} line(s)) - on the {lab} stencil as layer "border", no separate file')
+                continue
+            if lab: print(f'  keyline drawn in layer "{lab}" ({n} line(s))')
+            else: print(f'  {n} centre line(s) with no paint layer on them - plain "border stencil"')
+            write(f'border ({lab.replace("/", "-")}) stencil' if lab else 'border stencil', d, k, note, fill)
     minx, miny, maxx, maxy = area.bounds
     print(f'  area size {(maxx - minx) / U:.2f} x {(maxy - miny) / U:.2f} in')
 

@@ -26,7 +26,21 @@ blue on the lamp strips and slingshots) gets no colour stencil. Colour areas who
 keyline are kept whole. Subpaths are kept or dropped whole, never booleaned, so the nodes stay as
 drawn. Where black outlines are joined to other black shapes (e.g. card outlines and their shadows
 in the card fan) they stay in the black stencil too - same colour, so painting them twice is harmless.
-Suggested order: area stencil (base colour), colour stencils 1, 2, 3 ..., border stencil last.
+**Border and contents on one stencil.** When the keyline is drawn in a colour that also paints
+other things (a black border round black lettering: ace, advance card hex and rollovers, saucer
+jokers, card fan, UC pop bumper, queen lane), there is no separate border file. That colour's
+stencil (`<name> - N black stencil.svg`) has two cut layers:
+- `border` - the keyline band, exactly the cut the border stencil had (centre line +/- half the
+  line + overlap, with its hole windows)
+- `contents` - the rest of that colour (lettering, suits, lines)
+plus the usual `cut` layer (mark windows, trim lines) and the pen layer. Cut both layers to paint
+border and lettering together, or pick one by layer in Silhouette Studio. Nothing is listed: the
+scripts find the keyline's colour layer and check that it still has paint once the keyline is
+left out (`merged_border_layers` in make_layer_stencils.py). A colour that is only keyline (the
+blue slingshot and lamp-strip borders) keeps its own `border (<colour>) stencil` file.
+
+Suggested order: area stencil (base colour), colour stencils 1, 2, 3 ..., border stencil (or the
+colour stencil with the `border` layer) last.
 
 Layers that are never stencils: anything labelled reference / no cut, holes, centerline,
 photo, grid, pen; `area` only makes the mask; `trim` only adds cut lines.
@@ -123,6 +137,21 @@ In Silhouette: cut the "cut" layer only; the "holes (reference - no cut)" layer 
 In the output files every registration mark is its own group ("post N" = outline + screw, "hole N" = the hole outline),
 so each one can be selected and shown/hidden on its own in Silhouette Studio. The source SVG is never changed.
 
+### Open centre lines
+A centre line does not have to be closed. An open path (e.g. UL queen lane's `path4`, the lower half
+of the QUEEN card's border, which starts and ends on the card's sides) is a line only: it gets a band
+along it with square-cut ends and is never joined up end to end, and it adds nothing to the area.
+A path is closed when it ends with `z` or comes back to its start (within 0.5 units).
+
+### Lines that pass behind another piece
+Centre lines may be drawn in full where they run on under something in front (the UC pop bumper's
+back star under the front star). The script works out from the art which parts are hidden: for each
+centre line and each OTHER closed centre line, it measures the line's own paint colour inside that
+outline and outside it. Painted outside (60% or more) but hardly inside (under 25%) = the line goes
+behind that piece, so its band stops at the piece's painted edge (`hidden_parts` in make_stencils.py,
+used by the border cut and by the colour stencils' keyline test). Nothing to mark in the file.
+`noborder` paths still work for anything the art can't show (e.g. a hole cut through the art).
+
 ### Several keylines in one piece (per-line widths)
 Every closed path in the centerline layer gets its own border band, so nested keylines
 (a card outline inside an arrow, a ring inside a banner) all appear in the border stencil.
@@ -184,7 +213,7 @@ Options (inches): `--mask-grow -0.005`, `--mark-offset 0.20`, `--mark-size 0.25`
 `--window 0.0625` (0 = no window), `--outdir DIR`. The source SVG is never changed.
 
 ## Trim lines (layer "trim (cut only)" in the source)
-Cut-only lines for trimming the film where a piece meets a neighbour. Draw them in the source SVG in a layer whose label starts with "trim", one path per line. A trim line can be straight, a polyline (e.g. the two edges of the ADVANCE CARD banner notch on the UL/UR pop bumpers) or curved (e.g. the arc of the CC pop bumper circle on UL/UR); lines, curves and arcs, absolute or relative coordinates, as Inkscape writes them. make_layer_stencils.py cuts each path exactly as drawn, runs its two open ends on to the sheet edges in the same shape (a straight end carries on straight; a curved end carries on round the circle it lies on, so the CC bumper arc becomes one smooth circle edge to edge), adds it to the "cut" layer of every sheet as `trim-line-N` (blue stroke, never painted), and reports whether it crosses any artwork (running along an art edge is fine). The 3 registration marks stay on the artwork side of every trim line: the corners are used when they are clear, otherwise the marks move along the sheet edges (as far apart as possible, triangle kept lopsided so a sheet can't go on flipped) and the script prints where they went. build_playfield.py ignores the trim layer. If you move a trim line in Inkscape, keep it free of transforms (no transform on the layer or path).
+Cut-only lines for trimming the film where a piece meets a neighbour. Draw them in the source SVG in a layer whose label starts with "trim", one path per line. A trim line can be straight, a polyline (e.g. the two edges of the ADVANCE CARD banner notch on the UL/UR pop bumpers) or curved (e.g. the arc of the CC pop bumper circle on UL/UR); lines, curves and arcs, absolute or relative coordinates, as Inkscape writes them. make_layer_stencils.py cuts each path exactly as drawn, runs its two open ends on to the sheet edges in the same shape (a straight end carries on straight; a curved end carries on round the circle it lies on, so the CC bumper arc becomes one smooth circle edge to edge), adds it to the "cut" layer of every sheet as `trim-line-N` (blue stroke, never painted), and reports whether it crosses any artwork (running along an art edge is fine). The 3 registration marks stay on the artwork side of every trim line: the corners are used when they are clear, otherwise the marks move along the sheet edges (as far apart as possible, triangle kept lopsided so a sheet can't go on flipped) and the script prints where they went. build_playfield.py ignores the trim layer. make_stencils.py (bordered pieces) also reads the trim layer: each path is copied exactly as drawn (no run-out to the sheet edge) into the "cut" layer of the area stencil and the border stencil(s) as `trim-line-N`; the area mask gets none. Used for the film outline of a piece split to fit the 12in roll (LC green ring keylines inner / outer left / outer right). If you move a trim line in Inkscape, keep it free of transforms (no transform on the layer or path).
 
 ## make_black_decal.py (run with decals.sh) - black-only waterslide decals
 ```
