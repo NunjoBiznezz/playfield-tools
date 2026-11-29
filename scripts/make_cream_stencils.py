@@ -41,6 +41,7 @@ Needs: Python 3.9+, numpy, shapely
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import use_venv  # shared Python environment
 import argparse, os, sys, copy
 import xml.etree.ElementTree as ET
+import strokes
 import numpy as np
 from shapely.geometry import Polygon, LineString
 from shapely.ops import unary_union
@@ -147,7 +148,7 @@ def cream_geometry(layers, geo, area_d, trap, minw, nopaint=Polygon(), holes=Pol
 def main(argv=None):
     """Make the cream stencil sheet for one source SVG."""
     a = build_parser().parse_args(argv)
-    root = ET.parse(a.svg).getroot()
+    root = strokes.parse(a.svg).getroot()
     if not applies(root):
         print('  no "area" layer - no cream stencil'); return
     # the sheet frame (marks, windows, size) exactly as make_layer_stencils.py lays it out

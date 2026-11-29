@@ -49,6 +49,7 @@ Needs: Python 3.9+, numpy, shapely (in ~/.venvs/playfield-tools - bash scripts/s
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import use_venv  # shared Python environment
 import argparse, fnmatch, glob, os, sys, traceback
 import xml.etree.ElementTree as ET
+import strokes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -85,7 +86,7 @@ def not_a_source(name):
 def plan(path):
     """list of (generator module, extra args, description) for a source SVG; or ([], reason)"""
     try:
-        root = ET.parse(path).getroot()
+        root = strokes.parse(path).getroot()
     except ET.ParseError as e:
         return [], f'not readable as SVG ({e})'
     steps = []

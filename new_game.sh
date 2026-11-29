@@ -1,6 +1,6 @@
 #!/bin/bash
 # Make a new game folder that uses these shared scripts.
-#   bash ~/Documents/Pinball/playfield-tools/new_game.sh ~/Documents/Pinball/Williams/"Tropic Isle"
+#   bash playfield-tools/new_game.sh <game folder>     (e.g. Gottlieb-Tropic-Isle, beside playfield-tools)
 # Creates stencils/ images/ game_scripts/, a starter playfield.json (edit the board size!),
 # the two csv files, a .gitignore, and "scripts" -> a link to playfield-tools/scripts,
 # so "bash scripts/stencils.sh" works there just like in Lady Luck.

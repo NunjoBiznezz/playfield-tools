@@ -22,11 +22,14 @@ placements.csv columns
   rotation_deg    rotation of the piece about that corner, degrees, clockwise as
                   seen from above (small: the source photos were slightly tilted)
   include         yes / no
+  recolour        optional, "<from>:<to>" - paint that piece's <from> layer as colour <to>
+                  (its fills take <to>'s hex from the game's palette.json). One piece file used
+                  in two colours, e.g. Tropic Isle's white and yellow pop bumpers: "white:yellow"
   (other columns are notes and are ignored)
 
 Output layers (bottom to top)
 -----------------------------
-  photo (underlay)        straightened photo, linked (images/playfield aligned 150ppi.jpg)
+  photo (underlay)        straightened photo, linked (images/playfield aligned 150ppi.png)
   grid (reference)        board outline, 3x3 grid, artwork centre line (art_centre_x_in)
   background <colour>     the background file's colours (rays, rings), below all pieces
   cream (preview - no cut) the base coat where the pieces leave it showing, from
@@ -45,6 +48,7 @@ Node counts are unchanged: lines stay lines, curves stay curves, arcs stay arcs.
 """
 import csv, math, os, re, sys
 import xml.etree.ElementTree as ET
+import strokes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -142,10 +146,12 @@ def layer_kind(lab):
     l = lab.lower()
     if "hole" in l: return "holes"
     if "centerline" in l or "centre" in l: return "centerlines"
-    if l.startswith("cream"): return "cream"
-    if l.startswith("inserts"): return "inserts"
+    # a paint colour listed in colour_order wins (Tropic Isle paints cream; Lady Luck's cream is
+    # the base coat and is not in its colour_order, so it still goes to the preview layer)
     for c in COLOUR_ORDER:
         if l.startswith(c): return c
+    if l.startswith("cream"): return "cream"
+    if l.startswith("inserts"): return "inserts"
     return None
 
 def copy_moved(e, ox, oy, deg, prefix):
@@ -159,12 +165,31 @@ def copy_moved(e, ox, oy, deg, prefix):
 
 def read_piece(path):
     """Read a piece SVG -> {layer kind: [its layer elements]} (see layer_kind)."""
-    root = ET.parse(path).getroot()
+    root = strokes.parse(path).getroot()
     layers = {}
     for lay in [e for e in root.iter() if is_layer(e)]:
         k = layer_kind(label(lay))
         if k: layers.setdefault(k, []).append(lay)
     return layers
+
+def palette_hex(colour):
+    """Hex of a colour from the game's palette.json ({"colors": {name: {"hex": ...}}}), or None."""
+    p = os.path.join(FOLDER, "palette.json")
+    if not os.path.exists(p): return None
+    import json
+    return (json.load(open(p, encoding="utf-8")).get("colors", {}).get(colour) or {}).get("hex")
+
+def recoloured(lay, old, new):
+    """Copy of a layer with fills of colour `old` changed to colour `new` (palette.json hex)."""
+    a, b = palette_hex(old), palette_hex(new)
+    c = copy_moved(lay, 0, 0, 0, "")
+    if a and b:
+        for e in c.iter():
+            for k in ("fill", "style"):
+                v = e.get(k)
+                if v and a.lower() in v.lower():
+                    e.set(k, re.sub(re.escape(a), b, v, flags=re.I))
+    return c
 
 # ---------------------------------------------------------------- build
 def layer(parent, lid, lab, **kw):
@@ -226,9 +251,15 @@ def main():
         deg = float(r["rotation_deg"])
         name = fn[:-4] if fn.lower().endswith(".svg") else fn
         pre = slug(name) + "_"
+        rec = (r.get("recolour") or "").strip()
+        rec_from, rec_to = (rec.split(":", 1) + [""])[:2] if rec else ("", "")
         for kind, lays in read_piece(src).items():
-            dest = holes if kind == "holes" else cl if kind == "centerlines" else cream if kind == "cream" else inserts if kind == "inserts" else \
-                (bg_layers if "background" in name.lower() else colour_layers)[kind]
+            if rec and kind == rec_from:
+                kind = rec_to
+                lays = [recoloured(lay, rec_from, rec_to) for lay in lays]
+            dest = holes if kind == "holes" else cl if kind == "centerlines" else \
+                (bg_layers if "background" in name.lower() else colour_layers)[kind] if kind in COLOUR_ORDER else \
+                cream if kind == "cream" else inserts
             g = ET.SubElement(dest, "{%s}g" % SVG, {"id": pre + kind, "{%s}label" % INK: name})
             for lay in lays:
                 for k in lay: g.append(copy_moved(k, ox, oy, deg, pre))

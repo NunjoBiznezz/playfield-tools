@@ -78,6 +78,7 @@ import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abs
 from types import SimpleNamespace
 import argparse, math, os, re, sys
 import xml.etree.ElementTree as ET
+import strokes
 import numpy as np
 from shapely.geometry import Polygon, Point, LineString
 from shapely.ops import unary_union
@@ -128,10 +129,12 @@ def _bez(p0, p1, p2, p3, n):
     p0, p1, p2, p3 = map(np.asarray, (p0, p1, p2, p3))
     return list(map(tuple, (1 - t)**3 * p0 + 3 * (1 - t)**2 * t * p1 + 3 * (1 - t) * t**2 * p2 + t**3 * p3))
 
-def path_to_rings(d, step=0.5, with_closed=False):
+def path_to_rings(d, step=0.5, with_closed=False, lines=False):
     """SVG path data -> list of point lists (dense samples), one per subpath. with_closed: list of
     (points, closed) instead - closed when the subpath ends with Z or comes back to its start
-    (within 0.5 units); an open subpath is a line, not an outline."""
+    (within 0.5 units); an open subpath is a line, not an outline. Subpaths of 2 points are left
+    out (no outline), except with lines=True, which keeps an open one: a single straight line
+    (e.g. a divider in the centerline layer, or a straight keyline stroke)."""
     tok = _num_tokens(d); i = 0; cmd = None
     rings = []; cur = []; pos = (0.0, 0.0); start = (0.0, 0.0); lastc = None; lastq = None
     shut = []                                    # per finished ring: ended with Z?
@@ -175,9 +178,11 @@ def path_to_rings(d, step=0.5, with_closed=False):
             rx, ry, phi, fa, fs = nxt(), nxt(), nxt(), int(nxt()), int(nxt())
             p = (ox + nxt(), oy + nxt()); cur += _arc_points(pos, rx, ry, phi, fa, fs, p); pos = p; lastc = lastq = None
     if cur: rings.append(cur); shut.append(False)
+    def keep(r, z):
+        return len(r) > 2 or (lines and len(r) == 2 and not z and math.dist(r[0], r[1]) >= 0.5)
     if with_closed:
-        return [(r, z or math.dist(r[0], r[-1]) < 0.5) for r, z in zip(rings, shut) if len(r) > 2]
-    return [r for r in rings if len(r) > 2]
+        return [(r, z or math.dist(r[0], r[-1]) < 0.5) for r, z in zip(rings, shut) if keep(r, z)]
+    return [r for r, z in zip(rings, shut) if keep(r, z)]
 
 def parse_transform(t):
     """SVG transform attribute (matrix/translate/scale/rotate, in any combination) -> 3x3
@@ -198,12 +203,13 @@ def parse_transform(t):
         M = M @ T
     return M
 
-def shapes_in(elem, M=np.eye(3)):
-    """yield (id, element, rings) for every path/circle under elem, with transforms applied"""
+def shapes_in(elem, M=np.eye(3), lines=False):
+    """yield (id, element, rings) for every path/circle under elem, with transforms applied
+    (lines: keep single straight lines too, see path_to_rings)"""
     M = M @ parse_transform(elem.get('transform'))
     tag = elem.tag.split('}')[-1]
     rings = []
-    if tag == 'path': rings = path_to_rings(elem.get('d', ''))
+    if tag == 'path': rings = path_to_rings(elem.get('d', ''), lines=lines)
     elif tag == 'circle':
         cx, cy, r = (float(elem.get(k, 0)) for k in ('cx', 'cy', 'r'))
         rings = [[(cx + r * math.cos(t), cy + r * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 200, endpoint=False)]]
@@ -215,7 +221,7 @@ def shapes_in(elem, M=np.eye(3)):
         for r in rings:
             P = np.c_[np.asarray(r), np.ones(len(r))] @ M.T; out.append(P[:, :2])
         yield elem.get('id', ''), elem, out
-    for ch in elem: yield from shapes_in(ch, M)
+    for ch in elem: yield from shapes_in(ch, M, lines)
 
 def find_layer(root, name):
     """The first <g> whose id is `name` or whose Inkscape name starts with it (lower case); None
@@ -441,9 +447,9 @@ def read_centerline(root, width_opt=None):
         width = float(m.group(1)) if m else 0.06
     M0 = layer_matrix(root, cl)
     areas = []; noborder = []; lines = []        # lines: (polygon, keyline width in inches)
-    for _id, _e, rings in shapes_in(cl, M0):
+    for _id, _e, rings in shapes_in(cl, M0, lines=True):
         tag = _e.tag.split('}')[-1]
-        closed = [c for _, c in path_to_rings(_e.get('d', ''), with_closed=True)] if tag == 'path' else [True] * len(rings)
+        closed = [c for _, c in path_to_rings(_e.get('d', ''), with_closed=True, lines=True)] if tag == 'path' else [True] * len(rings)
         for r, shut in zip(rings, closed):
             # a closed path whose id starts with "noborder" is not an area: no border is
             # painted inside it (e.g. where a saucer ring sits on top of the keyline)
@@ -524,7 +530,7 @@ def main(argv=None):
     a = build_parser().parse_args(argv)
 
     ET.register_namespace('', SVG_NS); ET.register_namespace('inkscape', INK)
-    tree = ET.parse(a.svg); root = tree.getroot()
+    tree = strokes.parse(a.svg); root = tree.getroot()
     C = read_centerline(root, a.width)
     if C is None: sys.exit('No layer with id "centerline" found in ' + a.svg)
     if not C.areas: sys.exit('The centerline layer has no closed paths.')

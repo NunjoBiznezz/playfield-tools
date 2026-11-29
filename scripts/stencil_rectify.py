@@ -34,7 +34,7 @@ SETUP
 
 EXAMPLES
   python3 stencil_rectify.py photo.jpg
-  python3 stencil_rectify.py ~/Pinball/photos/*.jpg --dpi 300
+  python3 scripts/stencil_rectify.py images/*.jpg --dpi 300
   python3 stencil_rectify.py photo.jpg --crop --margin 0.5   # keep only the clicked area + 1/2"
 """
 
@@ -59,14 +59,20 @@ def pick_points(img, title):
     h, w = img.shape[:2]
     scale = min(1.0, 1200 / max(w, h))
     base = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+    # grey margin round the photo (below the 30px instruction bar on top), so points right at
+    # the photo's edge can still be reached and clicked; P = margin width in window pixels
+    P = 60
+    TOP = P + 30
+    base = cv2.copyMakeBorder(base, TOP, P, P, P, cv2.BORDER_CONSTANT, value=(90, 90, 90))
     pts = []
-    mouse = [0, 0]
+    mouse = [0, 0]   # cursor position in photo coordinates at display scale (margin removed)
 
     def on_mouse(event, x, y, flags, param):
-        """Track the cursor; a left click adds a point (up to 4)."""
-        mouse[0], mouse[1] = x, y
+        """Track the cursor; a left click adds a point (up to 4), kept inside the photo."""
+        mouse[0] = min(max(x - P, 0), w * scale - 1)
+        mouse[1] = min(max(y - TOP, 0), h * scale - 1)
         if event == cv2.EVENT_LBUTTONDOWN and len(pts) < 4:
-            pts.append((x / scale, y / scale))
+            pts.append((mouse[0] / scale, mouse[1] / scale))
 
     win = "Click grid points - " + title
     cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
@@ -76,12 +82,12 @@ def pick_points(img, title):
         frame = base.copy()
         # existing points + outline
         for i, (px, py) in enumerate(pts):
-            p = (int(px * scale), int(py * scale))
+            p = (int(px * scale) + P, int(py * scale) + TOP)
             cv2.circle(frame, p, 6, (0, 0, 255), 2)
             cv2.putText(frame, str(i + 1), (p[0] + 8, p[1] - 8),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
         if len(pts) > 1:
-            poly = np.array([(int(x * scale), int(y * scale)) for x, y in pts], np.int32)
+            poly = np.array([(int(x * scale) + P, int(y * scale) + TOP) for x, y in pts], np.int32)
             cv2.polylines(frame, [poly], len(pts) == 4, (0, 200, 255), 1)
 
         # instructions
@@ -103,7 +109,7 @@ def pick_points(img, title):
             cv2.line(zoom, (0, cy), (zoom.shape[1], cy), (0, 0, 255), 1)
             zh, zw = zoom.shape[:2]
             # put magnifier in the corner away from the cursor
-            ox = frame.shape[1] - zw - 5 if mouse[0] < frame.shape[1] / 2 else 5
+            ox = frame.shape[1] - zw - 5 if mouse[0] + P < frame.shape[1] / 2 else 5
             oy = 35
             if oy + zh <= frame.shape[0] and ox + zw <= frame.shape[1]:
                 frame[oy:oy + zh, ox:ox + zw] = zoom

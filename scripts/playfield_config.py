@@ -18,7 +18,7 @@ the folder.
       "hole_list": "Lady Luck hole list.csv",         default "<name> hole list.csv"
       "placements": "playfield placements.csv",
       "controls": "playfield controls.csv",
-      "underlay": "images/playfield aligned 150ppi.jpg",
+      "underlay": "images/playfield aligned 150ppi.png",
       "colour_order": ["yellow", "green", "teal", "blue", "red", "black"],
       "not_sources": {"<file pattern>": "why it is not a stencil source"},
       "cream_stencils": ["LC * girl.svg"],   pieces that get cream base / touch-up sheets
@@ -55,7 +55,7 @@ def load(folder=None):
         "hole_list": f"{name} hole list.csv",
         "placements": "playfield placements.csv",
         "controls": "playfield controls.csv",
-        "underlay": "images/playfield aligned 150ppi.jpg",
+        "underlay": "images/playfield aligned 150ppi.png",
         "colour_order": ["yellow", "green", "teal", "blue", "red", "black"],
         "not_sources": {},
         "cream_stencils": [],

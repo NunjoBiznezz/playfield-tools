@@ -2,7 +2,7 @@
 
 ## One command: make_all_stencils.py (run with stencils.sh)
 ```
-cd ~/Documents/Pinball/Williams/Lady\ Luck
+cd <game folder>            # e.g. Williams-Lady-Luck
 bash scripts/stencils.sh                               # every source SVG in stencils/
 bash scripts/stencils.sh "stencils/UL pop bumper.svg"  # just this one
 bash scripts/stencils.sh --dry-run                     # list what would be made, make nothing
@@ -100,9 +100,35 @@ The source SVG needs a layer with id `centerline` (one closed path along the mid
 of the keyline, `data-width="0.06in"` = line width) and, optionally, a `holes` layer
 with the registration marks (`postN` groups and `holeN` paths).
 
+### Keylines drawn as strokes (strokes.py)
+A keyline can be drawn the normal way instead of as a filled band plus a centerline layer:
+ONE path along the middle of the line, in the paint layer of its colour, with
+- stroke = the paint colour, `stroke-width` = the line width in units (0.06in = 18),
+- fill none, `stroke-linejoin:miter;stroke-miterlimit:10` (round or bevel joins also work;
+  an open line gets flat ends, or set `stroke-linecap`).
+
+Every script opens its source with `strokes.parse()`. In memory only (the file is never
+changed) each stroke becomes the filled band (centre line +/- half the stroke width, less any
+`noborder` regions) in its paint layer, and its path is added to the centerline layer (made if
+there is none) with `data-width` = the stroke width. Everything after that is as described here,
+so the cut files are the same either way. Filled bands with a centerline layer still work, and a
+piece can mix both. A keyline stroke must have no transform. Strokes in the holes, centerline,
+trim, pen and reference layers are not keylines.
+Converted so far (Lady Luck, cut files checked identical): the four slingshots, UL/UR lamp strips,
+CC advance card hex, CC ace 1 card point, LC green ring keylines inner. Left filled: lines that
+run behind another piece, stop partway or share an outline with other paint (rollovers, CL/CR lamp
+strips, UC pop bumper, card fan, queen lane, saucer jokers, green ring outer halves).
+A single straight line (a 2-point path, e.g. a divider) works both as a stroke and as an open
+path in the centerline layer, with its own `data-width` (before 2026-11-29 such a line was dropped).
+Tropic Isle (cut files checked identical): CL C 10 points, CR D 10 points, CL On purple, LL/LR sling.
+Left filled: CR On green (its black line sits a little off the centre line, so a stroke would
+change the painted black). Pieces whose black keylines have no centerline layer (rings, fan
+keyline ...) are still filled: giving them a stroke would also give them a centerline, which
+turns them into bordered pieces with area and border stencils.
+
 ### Run it (Terminal, on either Mac)
 ```
-cd ~/Documents/Pinball/Williams/Lady\ Luck
+cd <game folder>            # e.g. Williams-Lady-Luck
 bash scripts/stencils.sh "stencils/UL slingshot.svg"
 ```
 (stencils.sh runs make_all_stencils.py, which sends a centerline file here.) The first run sets up the shared Python environment in `~/.venvs/playfield-tools` (scripts/setup.sh)
@@ -184,7 +210,7 @@ For art drawn with one layer per paint colour (e.g. `stencils/CL dancing girl.sv
 red, black + the hidden "area (reference - no cut)" outline). No centerline layer needed.
 
 ```
-cd ~/Documents/Pinball/Williams/Lady\ Luck
+cd <game folder>            # e.g. Williams-Lady-Luck
 bash scripts/stencils.sh "stencils/CL dancing girl.svg"
 ```
 (stencils.sh sends a file with paint layers and no centerline here)
@@ -217,7 +243,7 @@ Cut-only lines for trimming the film where a piece meets a neighbour. Draw them 
 
 ## make_black_decal.py (run with decals.sh) - black-only waterslide decals
 ```
-cd ~/Documents/Pinball/Williams/Lady\ Luck
+cd <game folder>            # e.g. Williams-Lady-Luck
 bash scripts/decals.sh                                # every piece in stencils/ with a black layer
 bash scripts/decals.sh "stencils/UL queen lane.svg"   # just one; --margin 0.08 for a wider film edge
 ```
@@ -228,5 +254,6 @@ Brother HL-4150CDN), to go on top of colours painted through the stencils. Write
   #12160d, which the laser builds from all four toners, giving halftone dots and a brown edge).
 - `decal cut`: one rounded rectangle round the black art, margin and corner radius 1/16in
   (`--margin`), 8 nodes. In Silhouette Studio: cut line = cut, no line colour; black art = no cut.
-Colour, holes, centerline and reference layers are left out. Standard library only.
+Colour, holes, centerline and reference layers are left out. Standard library only, except for a
+piece with keylines drawn as strokes (needs the shared environment, which decals.sh uses when it is there).
 Skips files whose black layer has transforms or non-path shapes (none do at present).

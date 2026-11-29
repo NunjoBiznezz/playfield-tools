@@ -63,6 +63,7 @@ import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abs
 import argparse, os, re, sys, math
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
+import strokes
 import numpy as np
 from shapely.geometry import Polygon, Point
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -449,7 +450,7 @@ def prepare(a, generator='make_layer_stencils.py'):
     it plus write(), which writes one sheet in that frame - so every sheet of a piece, from
     this script or another (make_cream_stencils.py), gets the SAME marks. None if there is
     nothing to paint."""
-    root = ET.parse(a.svg).getroot()
+    root = strokes.parse(a.svg).getroot()
     layers, area, trim_src, hole_src = read_layers(root)
     if not layers: sys.exit('no colour layers found')
     layers.sort(key=lambda L: L[0].lower() == 'black')          # black always last
@@ -649,7 +650,7 @@ def main(argv=None):
             # this colour also paints the keyline: the border band (as make_stencils.py cuts it)
             # goes on this sheet as its own layer "border", the rest as layer "contents"
             import make_stencils as MS
-            root = ET.parse(a.svg).getroot()
+            root = strokes.parse(a.svg).getroot()
             ms_a = MS.build_parser().parse_args([a.svg, '--overlap', str(a.overlap)] + (['--width', str(a.width)] if a.width else []))
             C = MS.read_centerline(root, ms_a.width)
             bd, bk, bnote = next((d, k, n) for L, _, d, k, n, _ in MS.border_bands(root, ms_a, C, MS.alignment_windows(root, ms_a, C.area)) if L == lab)

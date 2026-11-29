@@ -5,19 +5,21 @@ split out of the Williams Lady Luck restoration so every game can use them.
 
 ## Layout
 
+Each game is its own git repo, cloned side by side with this one (any parent folder):
+
 ```
-Pinball/
+<parent>/
   playfield-tools/          this repo - scripts, fonts, setup
-  Williams/Lady Luck/       a game folder
+  Williams-Lady-Luck/       a game folder
     playfield.json          that game's settings (name, board size, game-only steps)
-    scripts -> ../../playfield-tools/scripts     link, so the commands below just work
+    scripts -> ../playfield-tools/scripts     link, so the commands below just work
     stencils/  images/  game_scripts/  _generated/
 ```
 
 ## Starting a new game
 
 ```bash
-bash ~/Documents/Pinball/playfield-tools/new_game.sh ~/Documents/Pinball/Williams/"Tropic Isle"
+bash playfield-tools/new_game.sh Gottlieb-Tropic-Isle     # from the folder holding the repos
 ```
 
 Then measure the wood and set `board_w_in` / `board_h_in` in its `playfield.json`.
@@ -60,7 +62,6 @@ function has a one-line note on what it's for. For the stencil workflow, see
 | `stencil_rectify.py` | Straightens photos taken over graph paper and sets true scale (finds the grid itself, or you click 4 points) |
 | `crop_paper.py` | Crops the graph paper off rectified photos, keeping the artwork |
 | `rectify_cleanup.py` | Afterwards: `NAME_rectified.png` (or `_cropped`) replaces `NAME.png`; removes the `_check.png` files |
-| `rescale_images.py` | Fixes a uniform scale error (e.g. grid paper printed slightly too big) |
 | `png2stencil.py` | Flat-colour PNG → one traced SVG per colour |
 | `extract_b2s_images.py` | Pulls the backglass/DMD images out of a Visual Pinball `.directb2s` file |
 | `ocr_schematic.py` | Makes a scanned schematic PDF searchable, including sideways labels (runs the `ocr/` package) |
@@ -98,8 +99,8 @@ like `ocr-v1.0.0`; GitHub Actions attaches the downloadable files to a Release).
 
 ## Python
 
-All the scripts share one environment, `~/.venvs/playfield-tools`, kept outside iCloud
-on purpose (iCloud doesn't sync Python environments well). Set it up once, from any
+All the scripts share one environment, `~/.venvs/playfield-tools`, kept outside the
+repos on purpose. Set it up once, from any
 game folder (needs internet):
 
 ```bash
@@ -109,6 +110,12 @@ bash scripts/setup.sh
 After that the scripts find it by themselves - `python3 scripts/make_all_stencils.py`
 works without activating anything, and `stencils.sh` runs setup for you the first time.
 To add a package, put its name in `scripts/requirements.txt` and run `bash scripts/update.sh`.
+
+## Claude skill
+
+`skills/playfield-stencil-svg/SKILL.md` holds the SVG/stencil rules Claude follows for every
+game (node counts, circles, corners, posts, masks). Edit it here; game-specific details stay
+in each game's project notes and `playfield.json`.
 
 ## License
 

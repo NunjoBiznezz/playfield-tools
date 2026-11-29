@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-time (or repair) setup of the Python environment for all the playfield scripts.
-# It lives in ~/.venvs/playfield-tools, outside iCloud, and is shared by every game.
+# It lives in ~/.venvs/playfield-tools, outside the repos, and is shared by every game.
 # Run from a game folder:   bash scripts/setup.sh     (needs internet once)
 # Packages go in one at a time, so if one won't install (e.g. not built yet for a
 # brand-new Python) the others - and the stencil scripts - still work.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Black-only waterslide decal files for the Lady Luck pieces.
 
-Run from the game folder (e.g. Documents/Pinball/Williams/Lady Luck):
+Run from the game folder (e.g. Williams-Lady-Luck):
     bash scripts/decals.sh                          # every piece in stencils/ with a black layer
     bash scripts/decals.sh "stencils/UL queen lane.svg" [--margin 0.0625]
 
@@ -13,10 +13,11 @@ Writes _generated/"<name> - black decal.svg":
     Studio set it to cut with no line colour, and set the black art to no cut.
 Colour, holes, centerline and reference layers are left out: paint the colours
 through the stencils, then apply the clear decal over them.
-Standard library only. 300 units = 1 inch.
+Standard library only (a source with keyline strokes also needs shapely). 300 units = 1 inch.
 """
 import argparse, copy, math, os, re, sys
 import xml.etree.ElementTree as ET
+import strokes
 
 SVG = 'http://www.w3.org/2000/svg'
 INK = 'http://www.inkscape.org/namespaces/inkscape'
@@ -128,7 +129,7 @@ def rounded_rect(x0, y0, x1, y1, r):
 def make(src, outdir, margin_in):
     """Make the black decal file for one piece. Returns (output path, summary) or (None, reason
     skipped)."""
-    tree = ET.parse(src); root = tree.getroot()
+    tree = strokes.parse(src); root = tree.getroot()
     blacks = [g for g in layers(root) if is_black(g)]
     if not blacks:
         return None, 'no black layer - skipped'
