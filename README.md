@@ -27,6 +27,11 @@ Then measure the wood and set `board_w_in` / `board_h_in` in its `playfield.json
 
 ## Everyday commands (run in the game folder)
 
+Forgot what a script does? `python3 scripts/pf.py` lists every command with a one-line
+description, `python3 scripts/pf.py help NAME` shows its options, and
+`python3 scripts/pf.py NAME ...` runs it. New scripts show up by themselves: just start them
+with a docstring (or a top comment for .sh). Tip: `alias pf='python3 scripts/pf.py'` in ~/.zshrc.
+
 ```bash
 bash scripts/stencils.sh                               every source SVG in stencils/
 bash scripts/stencils.sh "stencils/UL pop bumper.svg"  just one

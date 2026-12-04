@@ -1,11 +1,11 @@
 ---
 name: playfield-stencil-svg
-description: Use when creating or editing SVG stencils, masks, decals or registration layers for any of Doug's pinball playfield restorations (Silhouette Cameo / Inkscape, playfield-tools scripts).
+description: Use when creating or editing SVG stencils, masks, decals or registration layers for any of Doug's pinball playfield restorations, including Lady Luck and Tropic Isle (Silhouette Cameo / Inkscape, playfield-tools scripts).
 ---
 
 # Playfield stencil SVGs
 
-Doug cuts these on a Silhouette Cameo 5α (clear stencil film, Oramask 813) and edits them in Inkscape and Silhouette Studio. Files must be simple and easy to edit by hand. These rules apply to every game; game-specific facts (palette, fonts, line widths, base colour, art quirks) live in that game's folder.
+Doug cuts these on a Silhouette Cameo 5α (clear stencil film, Oramask 813) and edits them in Inkscape and Silhouette Studio. Files must be simple and easy to edit by hand. These rules apply to every game (Lady Luck, Tropic Isle and any later one); game-specific facts (palette, fonts, line widths, base colour, art quirks) live in that game's folder.
 
 **Simplify every image you create or edit, every time, without being asked.** Fewest nodes that hold the shape: geometric parts built from exact lines, arcs and 4-node circles; lettering from the font's own outline (never booleaned, traced or polygon-offset); traced art refitted. If a file's outlines came out of boolean operations, rebuild them from the underlying shapes (the centerline layer is the best source) before saving.
 

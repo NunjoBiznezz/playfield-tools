@@ -6,6 +6,7 @@ started with the Mac's own python3, this restarts it with the environment's Pyth
 so "python3 scripts/make_all_stencils.py" works the same as "bash scripts/stencils.sh".
 If the environment isn't there yet, it says how to make it.
 """
+# pf: hide  (a helper the other scripts import, not a command)
 import os, sys
 
 VENV = os.path.expanduser("~/.venvs/playfield-tools")

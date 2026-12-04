@@ -1,5 +1,5 @@
 #!/bin/bash
-# Make stencils. Uses the shared Python environment (~/.venvs/playfield-tools);
+# Make all the cut files for this game's stencils (runs make_all_stencils.py). Uses the shared Python environment (~/.venvs/playfield-tools);
 # the first run sets it up with setup.sh (needs internet once), after that it works offline.
 # Runs make_all_stencils.py, which looks at each source SVG and calls the right generator.
 #   bash scripts/stencils.sh                               every source SVG in stencils/
