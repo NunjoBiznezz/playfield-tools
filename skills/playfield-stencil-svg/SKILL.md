@@ -7,7 +7,7 @@ description: Use when creating or editing SVG stencils, masks, decals or registr
 
 Doug cuts these on a Silhouette Cameo 5α (clear stencil film, Oramask 813) and edits them in Inkscape and Silhouette Studio. Files must be simple and easy to edit by hand. These rules apply to every game (Lady Luck, Tropic Isle and any later one); game-specific facts (palette, fonts, line widths, base colour, art quirks) live in that game's folder.
 
-**Simplify every image you create or edit, every time, without being asked.** Fewest nodes that hold the shape: geometric parts built from exact lines, arcs and 4-node circles; lettering from the font's own outline (never booleaned, traced or polygon-offset); traced art refitted. If a file's outlines came out of boolean operations, rebuild them from the underlying shapes (the centerline layer is the best source) before saving.
+**Simplify every image you create or edit, every time, without being asked.** Fewest nodes that hold the shape: geometric parts built from exact lines, arcs and 4-node circles; lettering from the font's own outline (never booleaned, traced or polygon-offset); traced art refitted. If a file's outlines came out of boolean operations, rebuild them from the underlying shapes (the stroked centre lines, or a centerline layer, are the best source) before saving.
 
 ## Where things are
 - Shared scripts and fonts: the playfield-tools repo (this repo). Each game is its own git repo cloned beside it (sibling folders, wherever Doug keeps them). A game folder links `scripts -> ../playfield-tools/scripts` and has its own `playfield.json`, `stencils/`, `images/`, `game_scripts/`.
@@ -44,7 +44,7 @@ Doug cuts these on a Silhouette Cameo 5α (clear stencil film, Oramask 813) and 
 
 ## Stencil workflow (cut files come from scripts)
 - Paint order for an area with a keyline: base -> area colour through the AREA STENCIL -> cover with the AREA MASK -> surrounding colour -> BORDER STENCIL last.
-- Every bordered piece's source SVG gets a `centerline` layer (data-width, no cut) plus the holes layer. Doug runs `bash scripts/stencils.sh` himself in the game folder; don't hand-make cut files, keep the scripts working (see `scripts/README-stencils.md`). Nothing hard-coded: per-game settings go in `playfield.json`, game-only steps in `game_scripts/`.
+- Lines of one width (keylines, rings, outlines) are drawn as STROKES on their centre line in the paint layer of their colour (stroke-width = line width, fill none, miter joins, limit 10), not as filled bands. Label a stroke `keyline ...` when it borders an area (makes area/border stencils); any other label is a plain line in its colour's stencil. Colours still run 0.013in under the line's edge. Only lettering outlines and traced figure lines (uneven width) stay filled shapes. Older pieces may still have a `centerline` layer (data-width, no cut) plus filled bands; both work. Doug runs `bash scripts/stencils.sh` himself in the game folder; don't hand-make cut files, keep the scripts working (see `scripts/README-stencils.md`). Nothing hard-coded: per-game settings go in `playfield.json`, game-only steps in `game_scripts/`.
 
 ## Check before saving every SVG
 1. Count nodes per layer and per subpath; they must be small and sensible (circle 4, rounded rectangle ~8, a letter about the font's own count). If any outline has more nodes than its shapes need, simplify before saving.

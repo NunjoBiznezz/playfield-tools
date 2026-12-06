@@ -13,6 +13,14 @@ generators have always used:
   - in the centerline layer (made if there is none): the stroke's own path, with
     data-width = its stroke width in inches
 
+Two kinds of stroke (by the path's label, or its id if it has no label):
+  - KEYLINE: label/id starting "keyline" (e.g. "keyline", "keyline outer"). A border round
+    an area: it gets both of the above, so the piece is a bordered piece (area stencil,
+    area mask, border stencil - make_stencils.py).
+  - LINE: any other stroke. Just paint in its colour: only the filled band is made (no
+    centre line), so it is cut in that colour's stencil like any filled shape
+    (make_layer_stencils.py). Use this for rings, outlines and other lines of one width.
+
 So a piece can be drawn with strokes, with filled bands plus a centerline layer, or a
 mix of both; the scripts see the same thing either way.
 
@@ -61,6 +69,11 @@ def is_keyline_stroke(e):
     try: return float(re.match(r'[\d.]+', _prop(e, 'stroke-width') or '1').group()) > 0
     except AttributeError: return False
 
+def is_border(e):
+    """A KEYLINE stroke (borders an area): its label, or id, starts with "keyline"."""
+    name = (e.get(f'{{{INK}}}label') or e.get('id') or '').strip().lower()
+    return name.startswith('keyline')
+
 def _layers(root):
     for g in root.iter(f'{{{SVG_NS}}}g'):
         if g.get(f'{{{INK}}}groupmode') == 'layer':
@@ -96,8 +109,8 @@ def stroke_band(d, width, join='miter', miterlimit=4.0, cap='butt'):
     return band, centre
 
 def expand(root):
-    """Turn every keyline stroke in root's paint layers into a filled band + a centre line
-    (in place, in memory). Returns the number of strokes expanded."""
+    """Turn every stroke in root's paint layers into a filled band, and give each KEYLINE
+    stroke a centre line too (in place, in memory). Returns the number of strokes expanded."""
     found = [(lab, g, e) for lab, g in list(_layers(root))
              if not (lab.lower().startswith(('area', 'trim')) or any(w in lab.lower() for w in SKIP))
              for e in list(g.iter(f'{{{SVG_NS}}}path')) if is_keyline_stroke(e)]
@@ -124,6 +137,8 @@ def expand(root):
         e.set('d', dd)
         _set_style(e, fill=colour, fill_rule='evenodd', stroke='none', stroke_width=None,
                    stroke_linejoin=None, stroke_miterlimit=None, stroke_linecap=None)
+        n += 1
+        if not is_border(e): continue          # a plain LINE: the band is all it needs
         if cl is None:
             cl = ET.SubElement(root, f'{{{SVG_NS}}}g', {f'{{{INK}}}groupmode': 'layer', 'id': 'centerline',
                                f'{{{INK}}}label': 'centerline (reference - no cut)',
@@ -131,7 +146,6 @@ def expand(root):
         ET.SubElement(cl, f'{{{SVG_NS}}}path', {'id': 'centerline-' + (e.get('id') or f'stroke{n + 1}'),
                       'fill': 'none', 'stroke': '#00a000', 'stroke-width': '1',
                       'data-width': f'{sw / U:.4f}in', 'd': centre_d})
-        n += 1
     return n
 
 def parse(path):

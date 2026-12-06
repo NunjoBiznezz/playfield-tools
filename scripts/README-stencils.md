@@ -100,31 +100,44 @@ The source SVG needs a layer with id `centerline` (one closed path along the mid
 of the keyline, `data-width="0.06in"` = line width) and, optionally, a `holes` layer
 with the registration marks (`postN` groups and `holeN` paths).
 
-### Keylines drawn as strokes (strokes.py)
-A keyline can be drawn the normal way instead of as a filled band plus a centerline layer:
-ONE path along the middle of the line, in the paint layer of its colour, with
-- stroke = the paint colour, `stroke-width` = the line width in units (0.06in = 18),
+### Lines drawn as strokes (strokes.py)
+Any line of one width - a keyline round an area, a ring, an outline - is best drawn the normal
+way: ONE path along the middle of the line, in the paint layer of its colour, with
+- stroke = the paint colour, `stroke-width` = the line width in units (0.03in = 9),
 - fill none, `stroke-linejoin:miter;stroke-miterlimit:10` (round or bevel joins also work;
   an open line gets flat ends, or set `stroke-linecap`).
+Move the line in Inkscape and the cut follows; there are no edges to keep parallel by hand.
+
+Two kinds, told apart by the path's label (Objects panel), or its id if it has no label:
+- **keyline** - label starting `keyline` (e.g. `keyline frame (0.030in)`): a border round an
+  area. The piece becomes a bordered piece (area stencil, area mask, border stencil or a
+  `border` layer on its colour stencil - see make_stencils.py), exactly as a centerline layer did.
+- **line** - any other label (e.g. `ring 1`, `saucer ring`, `panel outline`): just paint in its
+  colour. It is cut in that colour's stencil like any filled shape (no area/border stencils).
 
 Every script opens its source with `strokes.parse()`. In memory only (the file is never
 changed) each stroke becomes the filled band (centre line +/- half the stroke width, less any
-`noborder` regions) in its paint layer, and its path is added to the centerline layer (made if
-there is none) with `data-width` = the stroke width. Everything after that is as described here,
-so the cut files are the same either way. Filled bands with a centerline layer still work, and a
-piece can mix both. A keyline stroke must have no transform. Strokes in the holes, centerline,
-trim, pen and reference layers are not keylines.
-Converted so far (Lady Luck, cut files checked identical): the four slingshots, UL/UR lamp strips,
-CC advance card hex, CC ace 1 card point, LC green ring keylines inner. Left filled: lines that
-run behind another piece, stop partway or share an outline with other paint (rollovers, CL/CR lamp
-strips, UC pop bumper, card fan, queen lane, saucer jokers, green ring outer halves).
-A single straight line (a 2-point path, e.g. a divider) works both as a stroke and as an open
-path in the centerline layer, with its own `data-width` (before 2026-11-29 such a line was dropped).
-Tropic Isle (cut files checked identical): CL C 10 points, CR D 10 points, CL On purple, LL/LR sling.
-Left filled: CR On green (its black line sits a little off the centre line, so a stroke would
-change the painted black). Pieces whose black keylines have no centerline layer (rings, fan
-keyline ...) are still filled: giving them a stroke would also give them a centerline, which
-turns them into bordered pieces with area and border stencils.
+`noborder` regions) in its paint layer, and a keyline's path is also added to the centerline
+layer (made if there is none) with `data-width` = the stroke width. Everything after that is as
+described here, so the cut files are the same either way. Filled bands with a centerline layer
+still work, and a piece can mix both. A stroke must have no transform. Strokes in the holes,
+centerline, trim, pen and reference layers are not paint. `noborder` paths stay in the
+centerline layer. A single straight line (a 2-point path, e.g. a divider) works both as a stroke
+and as an open path in the centerline layer, with its own `data-width`.
+
+Converted (2026-12-05, cut files checked against the old ones: identical, or within 0.0025in -
+the drawing tolerance of the cut outlines):
+- Lady Luck keylines: the four slingshots, UL/UR/CL/CR lamp strips, CC advance card hex,
+  CC ace 1 card point, CL/CR advance card rollovers, LC green ring keylines (inner, outer left,
+  outer right). Lines: UL/UR/CC pop bumper rings (UR's outer ring stays filled - it is broken by
+  the banner notch), the king and queen lane slot outlines.
+- Tropic Isle keylines: CL C / CR D 10 points, CL On purple, LL/LR sling, LC Gottlieb logo (frame,
+  dividers, fold, tab). Lines: UL A / UR B panel outline and saucer ring, pop bumper rings,
+  UC outlanes (fan outline, slot rings, lamp rings), UC yellow arch borders, CC 50 points rings.
+- Left filled: lines that run behind another piece or stop partway, so the art does not paint the
+  whole line (card fan, UC pop bumper with 100 rollover, queen lane outline, saucer jokers); lines
+  of uneven width (hand-lettering outlines, the figures' outlines); CR On green (its black line sits
+  off its centre line); fan card and lane card (centre line only, no paint layer).
 
 ### Run it (Terminal, on either Mac)
 ```
