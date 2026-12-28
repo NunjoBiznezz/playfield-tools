@@ -11,13 +11,31 @@ turned 90, 180 and 270 degrees), keeps the best reading for each spot, and puts
 the invisible text back at the right place and angle. The page still looks
 exactly like the scan.
 
+It can read the page with either of two open-source OCR engines:
+
+| Engine | Good for | Install size |
+|---|---|---|
+| **docTR** (recommended) | Hand-lettered schematics, like most 1960s-70s electromechanical games. On a Williams Lady Luck schematic it found about twice as many words as Tesseract. | Large (about 1 GB, as it uses PyTorch) |
+| **Tesseract** | Printed lettering (e.g. later Gottlieb and Bally schematics) | Small |
+
+By default it uses docTR when it's installed. Otherwise it uses Tesseract and prints a
+warning saying how to add docTR.
+
+To help with hand lettering it also:
+- **erases long straight wires** from the copy it reads (so they don't run through the
+  letters), and
+- **adds common schematic words for near-misses**: a word read as `TRANSFORRER` also
+  gets `TRANSFORMER` at the same spot, so a search finds it. The word as read is kept too.
+
+Neither changes how the page looks: the output page is always the original scan.
+
 It also fixes a common scanner quirk where the visible page (CropBox) is smaller
 than the full page (MediaBox), which otherwise gives blank or squashed results.
 
 ## What you need
 
-- **Python 3.9 or newer**
-- **Tesseract** (the OCR engine) and **Poppler** (for its `pdftoppm` tool), which
+- **Python 3.10 or newer** (3.9 works for the Tesseract engine only)
+- **Poppler** (for its `pdftoppm` tool) and **Tesseract** (the fallback engine), which
   pip can't install for you:
 
 | System | Command |
@@ -38,26 +56,31 @@ Python environment and puts the `schematic-ocr` command on your path:
 brew install pipx        # or: sudo apt install pipx   /   python3 -m pip install --user pipx
 pipx ensurepath          # once; then open a new terminal
 pipx install "git+https://github.com/NunjoBiznezz/playfield-tools#subdirectory=ocr"
+pipx inject schematic-ocr "python-doctr[torch]"      # the docTR engine (recommended)
 ```
+
+The last line is optional but strongly recommended for hand-lettered schematics. The
+first time docTR runs it downloads its models (about 200 MB).
 
 **From a downloaded release:** on the
 [Releases page](https://github.com/NunjoBiznezz/playfield-tools/releases), download the
 `schematic_ocr-<version>-py3-none-any.whl` file from the latest `ocr-v...` release, then:
 
 ```bash
-pipx install ./schematic_ocr-1.0.0-py3-none-any.whl
+pipx install ./schematic_ocr-1.1.0-py3-none-any.whl
+pipx inject schematic-ocr "python-doctr[torch]"
 ```
 
 **With plain pip** (in a virtual environment):
 
 ```bash
 python3 -m venv ~/.venvs/schematic-ocr
-~/.venvs/schematic-ocr/bin/pip install "git+https://github.com/NunjoBiznezz/playfield-tools#subdirectory=ocr"
+~/.venvs/schematic-ocr/bin/pip install "schematic-ocr[doctr] @ git+https://github.com/NunjoBiznezz/playfield-tools#subdirectory=ocr"
 ~/.venvs/schematic-ocr/bin/schematic-ocr --help
 ```
 
 **Without installing** (from a copy of this folder):
-`pip install -r requirements.txt`, then run `python3 -m schematic_ocr` from inside `src/`.
+`pip install -r requirements.txt` (plus `pip install "python-doctr[torch]"`), then run `python3 -m schematic_ocr` from inside `src/`.
 
 To upgrade later: `pipx upgrade schematic-ocr` (or `pipx install --force ...` with a newer wheel).
 
@@ -71,23 +94,35 @@ Open the new PDF in Preview, Acrobat or any PDF viewer and search it.
 
 | Option | Default | What it does |
 |---|---|---|
-| `--dpi` | 300 | Resolution the pages are read at. Higher can help with tiny print, but is slower and makes a bigger file. |
-| `--lang` | `eng` | Tesseract language (e.g. `deu`; that language's data must be installed) |
-| `--min-conf` | 55 | Lowest confidence (0-100) for a word to be kept. Lower finds more text but also more junk. |
+| `--engine` | `auto` | `auto` (docTR if installed, else Tesseract), `doctr` or `tesseract` |
+| `--dpi` | 300 | Resolution the pages are read at. Higher can help with tiny print, but is slower and makes a bigger file. Going above the scan's own resolution doesn't add detail. |
+| `--min-conf` | 50 docTR, 55 Tesseract | Lowest confidence (0-100) for a word to be kept. Lower finds more text but also more junk. |
+| `--keep-wires` | off | Don't erase long straight lines from the copy that is read |
+| `--no-word-fix` | off | Don't add common schematic words for near-misses |
+| `--words FILE` | | More words for that (one per line), e.g. the feature names of one game |
 | `--single-orientation` | off | Only read the page the normal way up. About 4x faster; fine for manuals and other ordinary documents. |
 | `--jpeg-quality` | 82 | Quality of the page image in the output (1-100). Lower makes a smaller file. |
+| `--lang` | `eng` | Tesseract language (e.g. `deu`; that language's data must be installed) |
 | `--version` | | Show the version |
 
 ### Tips
 
-- Large schematics take a while: each page is read four times. A big page can take
-  several minutes; progress is printed as it goes.
+- Large schematics take a while: each page is read four times. With docTR a big
+  schematic can take several minutes or more per page; progress is printed as it goes.
+- If a schematic was scanned at 200 dpi, `--dpi 200` is faster and reads just as well.
 - The output page image is a re-compressed JPEG of the scan. If you need the
   original quality, raise `--jpeg-quality` to 90-95.
-- Scans that are very faint or very small print read better at `--dpi 400`.
+- Part numbers and short codes are harder than words: they can't be fixed from the
+  word list, so try a couple of spellings when searching (e.g. `15AG771` or `AG77`).
+- Word fixing can occasionally add a word that isn't really there. Use `--no-word-fix`
+  if that bothers you.
 
 ## Troubleshooting
 
+- **"WARNING: using the Tesseract engine"** - docTR isn't installed in the tool's
+  environment. Run `pipx inject schematic-ocr "python-doctr[torch]"`.
+- **docTR won't install** - it needs Python 3.10 or newer. Reinstall with a newer Python:
+  `pipx reinstall --python python3.12 schematic-ocr`, then inject docTR again.
 - **`'tesseract' not found` / `'pdftoppm' not found`** - install them (see above), then
   open a new terminal.
 - **`schematic-ocr: command not found`** after pipx - run `pipx ensurepath` and open a
@@ -99,8 +134,8 @@ Open the new PDF in Preview, Acrobat or any PDF viewer and search it.
 
 The version is in `src/schematic_ocr/__init__.py`. To publish a new one:
 
-1. Change `__version__` (e.g. to `1.1.0`) and commit.
-2. Tag and push: `git tag ocr-v1.1.0 && git push origin ocr-v1.1.0`
+1. Change `__version__` (e.g. to `1.2.0`) and commit.
+2. Tag and push: `git tag ocr-v1.2.0 && git push origin ocr-v1.2.0`
 
 GitHub Actions (`.github/workflows/release-ocr.yml`) then builds the wheel and source
 archive and attaches them to a GitHub Release named for the tag. To build locally:

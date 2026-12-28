@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "schematic-ocr"
 dynamic = ["version"]
-description = "Make scanned schematic PDFs searchable, including sideways and upside-down labels"
+description = "Make scanned schematic PDFs searchable, including sideways and hand-lettered labels"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Doug Bercot" }]
-keywords = ["ocr", "pdf", "schematic", "tesseract", "pinball"]
+keywords = ["ocr", "pdf", "schematic", "tesseract", "doctr", "pinball"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Environment :: Console",
@@ -19,12 +19,17 @@ classifiers = [
 ]
 # Keep in step with requirements.txt
 dependencies = [
+    "numpy>=1.21",
     "pillow>=9.1",
     "pytesseract>=0.3.10",
     "reportlab>=3.6",
     "pypdf>=3.0",
     "pikepdf>=6.0",
 ]
+
+[project.optional-dependencies]
+# The better OCR engine for hand lettering (large: brings in PyTorch). Needs Python 3.10+.
+doctr = ["python-doctr[torch]>=1.0"]
 
 [project.urls]
 Homepage = "https://github.com/NunjoBiznezz/playfield-tools/tree/main/ocr"

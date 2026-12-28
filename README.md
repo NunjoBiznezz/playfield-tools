@@ -96,11 +96,13 @@ other people can install it without the stencil scripts:
 
 ```bash
 pipx install "git+https://github.com/NunjoBiznezz/playfield-tools#subdirectory=ocr"
+pipx inject schematic-ocr "python-doctr[torch]"     # the docTR engine, much better on hand lettering
 ```
 
+It uses docTR when installed and otherwise falls back to Tesseract with a warning.
 See `ocr/README.md` for requirements, use and how to make a release (push a tag
-like `ocr-v1.0.0`; GitHub Actions attaches the downloadable files to a Release).
-`scripts/ocr_schematic.py` runs the same code, so fix things in `ocr/src/schematic_ocr/cli.py`.
+like `ocr-v1.1.0`; GitHub Actions attaches the downloadable files to a Release).
+`scripts/ocr_schematic.py` runs the same code, so fix things in `ocr/src/schematic_ocr/` (`cli.py`, `engines.py`, `vocab.py`).
 
 ## Python
 

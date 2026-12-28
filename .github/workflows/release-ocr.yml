@@ -51,7 +51,10 @@ jobs:
           # make it a scan (image only) so there is no text to start with
           pdftoppm -png -r 200 test.pdf scan
           python -c "from PIL import Image; Image.open('scan-1.png').convert('RGB').save('scan.pdf', resolution=200)"
-          schematic-ocr scan.pdf scan_ocr.pdf --dpi 200
+          # docTR isn't installed here, so auto must fall back to Tesseract and warn
+          schematic-ocr scan.pdf scan_ocr.pdf --dpi 200 2> err.txt
+          cat err.txt
+          grep -q "WARNING: using the Tesseract engine" err.txt
           python - <<'PY'
           from pypdf import PdfReader
           text = PdfReader("scan_ocr.pdf").pages[0].extract_text()

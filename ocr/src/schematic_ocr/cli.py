@@ -20,17 +20,27 @@ smaller than its full underlying canvas (MediaBox); left alone, that mismatch
 can make some OCR tools rasterize the wrong region and produce a blank or
 squashed-looking result.
 
+It can read the page with either of two open-source OCR engines:
+
+    docTR      much better on hand-lettered schematics (an optional extra;
+               a large install, as it uses PyTorch)
+    Tesseract  small and quick to install; fine for printed lettering
+
+By default it uses docTR when it is installed, and otherwise Tesseract with a
+warning saying how to add docTR.
+
 --------------------------------------------------------------------------
 SETUP
 --------------------------------------------------------------------------
-Needs two command-line tools besides Python:
+Needs Poppler (and Tesseract, for the Tesseract engine) besides Python:
 
     macOS (Homebrew):   brew install tesseract poppler
     Debian / Ubuntu:    sudo apt install tesseract-ocr poppler-utils
 
-Then install this tool (see README.md), e.g. with pipx:
+Then install this tool (see README.md), e.g. with pipx, and add docTR:
 
     pipx install "git+https://github.com/NunjoBiznezz/playfield-tools#subdirectory=ocr"
+    pipx inject schematic-ocr "python-doctr[torch]"
 
 --------------------------------------------------------------------------
 USAGE
@@ -39,23 +49,25 @@ USAGE
 
 Common options:
 
-    --dpi 300              Resolution to render/OCR at (default 300).
-                            Higher = sharper text recognition and a bigger
-                            file; 300 is a good balance for large drawings.
+    --engine auto           auto (default), doctr or tesseract.
+    --dpi 300               Resolution to render/OCR at (default 300).
+    --min-conf N            Minimum OCR confidence (0-100) to keep a word.
+                            Default 50 for docTR, 55 for Tesseract. Lower
+                            catches more text but also more garbage.
+    --keep-wires            Don't erase long straight lines (wires) from the
+                            copy that is read. Erasing them helps the letters
+                            they run through; the output page is never changed.
+    --no-word-fix           Don't add common schematic words for near-misses
+                            (e.g. TRANSFORMER for a word read as TRANSFORRER).
+    --words FILE            More words for that, one per line.
+    --single-orientation    Read the page only the normal way up. About 4x
+                            faster; fine for ordinary documents.
+    --jpeg-quality 82       Quality (1-100) of the page image (default 82).
     --lang eng              Tesseract language (default eng).
-    --min-conf 55           Minimum OCR confidence (0-100) to keep a word
-                            (default 55). Lower catches more text but also
-                            more garbage; higher is stricter.
-    --single-orientation    Skip the 90/180/270 rotation passes and OCR the
-                            page only as-is. Much faster -- use this for
-                            ordinary documents where all the text reads the
-                            normal way.
-    --jpeg-quality 82       Quality (1-100) for the recompressed background
-                            image (default 82). Lower = smaller file.
 
 Example:
 
-    schematic-ocr "Schematic.pdf" "Schematic_OCR.pdf" --dpi 300
+    schematic-ocr "Schematic.pdf" "Schematic_OCR.pdf"
 
 The output is a normal, searchable PDF you can open in Preview, Acrobat, or
 any other PDF viewer, and Cmd-F / Ctrl-F to find text on it.
@@ -75,10 +87,12 @@ from PIL import Image
 Image.MAX_IMAGE_PIXELS = None  # these are large, legitimate scans, not bombs
 
 import pikepdf
-import pytesseract
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as canvaslib
+
+from .engines import pick_engine, remove_wires
+from .vocab import WordFixer
 
 # ---------------------------------------------------------------------------
 # Geometry helpers for the 4-orientation OCR pass
@@ -128,29 +142,20 @@ def rotate_image(im, r):
     raise ValueError(r)
 
 
-def ocr_one_orientation(im, r, lang, min_conf):
-    """Run tesseract on `im` rotated by r degrees, return a list of word
-    dicts with bounding boxes already mapped back into the ORIGINAL image's
-    pixel coordinate space."""
+def ocr_one_orientation(engine, im, r, lang, min_conf):
+    """Read `im` turned by r degrees and return its words, with bounding boxes mapped
+    back into the ORIGINAL image's pixel coordinates."""
     W, H = im.size  # original (0-degree) size
     rim = rotate_image(im, r)
 
-    data = pytesseract.image_to_data(
-        rim, lang=lang, output_type=pytesseract.Output.DICT, config="--psm 11", timeout=280
-    )
-
     words = []
-    n = len(data["text"])
-    for i in range(n):
-        txt = data["text"][i].strip()
-        try:
-            conf = float(data["conf"][i])
-        except (ValueError, TypeError):
-            conf = -1
-        if not txt or conf < min_conf or len(txt) < 2:
+    for w in engine.read(rim, lang=lang):
+        txt, conf = w["text"], w["conf"]
+        if not txt or conf < min_conf or len(txt) < 2 or not any(ch.isalnum() for ch in txt):
             continue
-        x, y, w, h = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
-        rx0, ry0, rx1, ry1 = x, y, x + w, y + h
+        rx0, ry0, rx1, ry1 = w["x0"], w["y0"], w["x1"], w["y1"]
+        if len(txt) >= 3 and (ry1 - ry0) > (rx1 - rx0):
+            continue  # taller than wide in its own frame: sideways text misread this way up
         corners = [
             inverse_map(rx0, ry0, r, W, H),
             inverse_map(rx1, ry0, r, W, H),
@@ -183,11 +188,16 @@ def iou(a, b):
     return inter / max(1e-6, min(area_a, area_b))
 
 
+UPRIGHT_BONUS = 8
+
+
 def dedupe_words(words):
     """Keep the highest-confidence reading for each spot on the page,
     discarding lower-confidence overlapping guesses from the "wrong"
     orientation passes."""
-    words = sorted(words, key=lambda w: -w["conf"])
+    # Upright text read upside down can look just as convincing ("FUSE" -> "asnd"), so the
+    # normal way up wins unless another reading is clearly more confident.
+    words = sorted(words, key=lambda w: -(w["conf"] + (UPRIGHT_BONUS if w["r"] == 0 else 0)))
     accepted = []
     for w in words:
         if not any(iou(w, a) > 0.25 for a in accepted):
@@ -218,20 +228,32 @@ def normalize_boxes(input_pdf, normalized_pdf):
 # Main per-page pipeline
 # ---------------------------------------------------------------------------
 
-def process_page(png_path, dpi, lang, min_conf, jpeg_quality, single_orientation, page_pdf_path):
+def process_page(engine, png_path, dpi, lang, min_conf, jpeg_quality, single_orientation,
+                 keep_wires, fixer, page_pdf_path):
     """OCR one page image and write it as a one-page PDF: the scan as a JPEG background, plus
     every word found as invisible text at the right place, size and angle."""
     im = Image.open(png_path).convert("L")  # grayscale for OCR: lighter/faster
     W, H = im.size
+    if not keep_wires:
+        im = remove_wires(im, dpi)  # only the copy that is read; the page image is untouched
 
     orientations = [0] if single_orientation else [0, 90, 180, 270]
     all_words = []
     for r in orientations:
         print(f"    OCR pass at {r} degrees...", flush=True)
-        all_words.extend(ocr_one_orientation(im, r, lang, min_conf))
+        all_words.extend(ocr_one_orientation(engine, im, r, lang, min_conf))
 
-    accepted = dedupe_words(all_words) if not single_orientation else all_words
+    accepted = dedupe_words(all_words)
     print(f"    kept {len(accepted)} words after de-duplication", flush=True)
+
+    if fixer:
+        extra = []
+        for w in accepted:
+            fixed = fixer.fix(w["text"])
+            if fixed:
+                extra.append(dict(w, text=fixed))
+        accepted += extra
+        print(f"    added {len(extra)} common words for near-misses", flush=True)
 
     # Background image, recompressed to keep file size reasonable
     bg_im = Image.open(png_path).convert("RGB")
@@ -293,15 +315,34 @@ def main():
     ap.add_argument("output_pdf")
     ap.add_argument("--dpi", type=int, default=300)
     ap.add_argument("--lang", default="eng")
-    ap.add_argument("--min-conf", type=float, default=55)
+    ap.add_argument("--engine", choices=["auto", "doctr", "tesseract"], default="auto",
+                    help="OCR engine (default auto: docTR if installed, else Tesseract).")
+    ap.add_argument("--min-conf", type=float, default=None,
+                    help="Lowest confidence (0-100) to keep a word (default 50 docTR, 55 Tesseract).")
+    ap.add_argument("--keep-wires", action="store_true",
+                    help="Don't erase long straight lines from the copy that is read.")
+    ap.add_argument("--no-word-fix", action="store_true",
+                    help="Don't add common schematic words for near-misses.")
+    ap.add_argument("--words", metavar="FILE",
+                    help="Extra words for word fixing, one per line.")
     ap.add_argument("--jpeg-quality", type=int, default=82)
     ap.add_argument("--single-orientation", action="store_true",
                      help="Skip the 90/180/270 passes (faster; use for normal upright text).")
     args = ap.parse_args()
 
-    for tool in ("pdftoppm", "tesseract"):
-        if shutil.which(tool) is None:
-            sys.exit(f"Error: '{tool}' not found. Install it with: brew install tesseract poppler (macOS) or sudo apt install tesseract-ocr poppler-utils (Linux)")
+    if shutil.which("pdftoppm") is None:
+        sys.exit("Error: 'pdftoppm' not found. Install it with: brew install poppler (macOS) "
+                 "or sudo apt install poppler-utils (Linux)")
+    try:
+        engine = pick_engine(args.engine)
+    except RuntimeError as e:
+        sys.exit(f"Error: {e}")
+    print(f"Engine: {engine.name}", flush=True)
+    min_conf = engine.default_min_conf if args.min_conf is None else args.min_conf
+    fixer = None
+    if not args.no_word_fix:
+        extra = open(args.words).read().split("\n") if args.words else ()
+        fixer = WordFixer(extra)
 
     with tempfile.TemporaryDirectory() as tmp:
         normalized_pdf = os.path.join(tmp, "normalized.pdf")
@@ -323,8 +364,8 @@ def main():
         for i, png in enumerate(png_files, start=1):
             print(f"Page {i}/{len(png_files)}: {os.path.basename(png)}", flush=True)
             page_pdf = os.path.join(tmp, f"page_{i}.pdf")
-            process_page(png, args.dpi, args.lang, args.min_conf, args.jpeg_quality,
-                         args.single_orientation, page_pdf)
+            process_page(engine, png, args.dpi, args.lang, min_conf, args.jpeg_quality,
+                         args.single_orientation, args.keep_wires, fixer, page_pdf)
             page_pdfs.append(page_pdf)
 
         print("Assembling final PDF...", flush=True)
