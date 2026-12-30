@@ -69,6 +69,10 @@ Example:
 
     schematic-ocr "Schematic.pdf" "Schematic_OCR.pdf"
 
+Correcting the words afterwards (opens an editor in your web browser):
+
+    schematic-ocr edit "Schematic_OCR.pdf"
+
 The output is a normal, searchable PDF you can open in Preview, Acrobat, or
 any other PDF viewer, and Cmd-F / Ctrl-F to find text on it.
 """
@@ -86,32 +90,17 @@ from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None  # these are large, legitimate scans, not bombs
 
+import io
+
 import pikepdf
-from pypdf import PdfReader, PdfWriter
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfgen import canvas as canvaslib
 
 from .engines import pick_engine, remove_wires
+from .pdfdata import write_pdf
 from .vocab import WordFixer
 
 # ---------------------------------------------------------------------------
 # Geometry helpers for the 4-orientation OCR pass
 # ---------------------------------------------------------------------------
-
-# For a word found after rotating the page image by `r` degrees
-# counter-clockwise (via PIL's exact 90-degree transpose ops), these tables
-# say: (a) what angle to draw the invisible text at on the ORIGINAL page so
-# it lines up with the real, physically-rotated glyphs, and (b) which corner
-# of the word's rotated-frame bounding box is the "start of the baseline" in
-# original-page pixel coordinates (used as the text's anchor point).
-ANGLE_FOR_ROTATION = {0: 0, 90: 270, 180: 180, 270: 90}
-ANCHOR_FOR_ROTATION = {
-    0: lambda w: (w["x0"], w["y1"]),
-    90: lambda w: (w["x0"], w["y0"]),
-    180: lambda w: (w["x1"], w["y0"]),
-    270: lambda w: (w["x1"], w["y1"]),
-}
-
 
 def inverse_map(px, py, r, W, H):
     """Map a point from the `r`-degrees-rotated image back to the pixel
@@ -228,10 +217,10 @@ def normalize_boxes(input_pdf, normalized_pdf):
 # Main per-page pipeline
 # ---------------------------------------------------------------------------
 
-def process_page(engine, png_path, dpi, lang, min_conf, jpeg_quality, single_orientation,
-                 keep_wires, fixer, page_pdf_path):
-    """OCR one page image and write it as a one-page PDF: the scan as a JPEG background, plus
-    every word found as invisible text at the right place, size and angle."""
+def ocr_page(engine, png_path, dpi, lang, min_conf, jpeg_quality, single_orientation,
+             keep_wires, fixer):
+    """Read one page image. Returns the page for write_pdf: the scan as JPEG bytes, its size,
+    and every word found."""
     im = Image.open(png_path).convert("L")  # grayscale for OCR: lighter/faster
     W, H = im.size
     if not keep_wires:
@@ -246,57 +235,22 @@ def process_page(engine, png_path, dpi, lang, min_conf, jpeg_quality, single_ori
     accepted = dedupe_words(all_words)
     print(f"    kept {len(accepted)} words after de-duplication", flush=True)
 
+    words, n_fixed = [], 0
+    for w in sorted(accepted, key=lambda w: (round(w["y0"] / 20), w["x0"])):  # reading order
+        word = {"text": w["text"], "conf": round(w["conf"]), "r": w["r"],
+                "box": [int(w["x0"]), int(w["y0"]), int(round(w["x1"])), int(round(w["y1"]))],
+                "src": "ocr"}
+        fixed = fixer.fix(w["text"]) if fixer else None
+        if fixed:
+            word["also"] = [fixed]
+            n_fixed += 1
+        words.append(word)
     if fixer:
-        extra = []
-        for w in accepted:
-            fixed = fixer.fix(w["text"])
-            if fixed:
-                extra.append(dict(w, text=fixed))
-        accepted += extra
-        print(f"    added {len(extra)} common words for near-misses", flush=True)
+        print(f"    added common words for {n_fixed} near-misses", flush=True)
 
-    # Background image, recompressed to keep file size reasonable
-    bg_im = Image.open(png_path).convert("RGB")
-    bg_path = png_path + ".bg.jpg"
-    bg_im.save(bg_path, "JPEG", quality=jpeg_quality)
-
-    page_w_pt = W / dpi * 72.0
-    page_h_pt = H / dpi * 72.0
-
-    c = canvaslib.Canvas(page_pdf_path, pagesize=(page_w_pt, page_h_pt))
-    c.drawImage(ImageReader(bg_path), 0, 0, width=page_w_pt, height=page_h_pt)
-
-    for w in accepted:
-        text = w["text"]
-        r = w["r"]
-        px, py = ANCHOR_FOR_ROTATION[r](w)
-        x_pt = px / dpi * 72.0
-        y_pt = page_h_pt - (py / dpi * 72.0)
-        fontsize = max(3.0, (w["rh"] / dpi * 72.0) * 0.85)
-        target_width_pt = w["rw"] / dpi * 72.0
-
-        c.saveState()
-        c.translate(x_pt, y_pt)
-        c.rotate(ANGLE_FOR_ROTATION[r])
-        try:
-            natural_width = c.stringWidth(text, "Helvetica", fontsize)
-        except Exception:
-            natural_width = 0
-        scale = 100.0
-        if natural_width > 0.01:
-            scale = max(20.0, min(400.0, 100.0 * target_width_pt / natural_width))
-
-        to = c.beginText(0, 0)
-        to.setTextRenderMode(3)  # invisible
-        to.setFont("Helvetica", fontsize)
-        to.setHorizScale(scale)
-        to.textOut(text)
-        c.drawText(to)
-        c.restoreState()
-
-    c.showPage()
-    c.save()
-    os.remove(bg_path)
+    buf = io.BytesIO()
+    Image.open(png_path).convert("RGB").save(buf, "JPEG", quality=jpeg_quality)
+    return {"jpeg": buf.getvalue(), "width": W, "height": H, "words": words}
 
 
 def natural_page_number(path):
@@ -307,7 +261,10 @@ def natural_page_number(path):
 
 def main():
     """Command line: normalise the PDF, rasterise every page with pdftoppm, OCR each page, then
-    join the pages into the output PDF."""
+    write the output PDF. `schematic-ocr edit FILE.pdf` opens the correction editor instead."""
+    if len(sys.argv) > 1 and sys.argv[1] == "edit":
+        from .editor import main as edit_main
+        return edit_main(sys.argv[2:])
     ap = argparse.ArgumentParser(prog="schematic-ocr", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     from . import __version__
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -360,24 +317,20 @@ def main():
         if not png_files:
             sys.exit("Error: rasterization produced no page images.")
 
-        page_pdfs = []
+        pages = []
         for i, png in enumerate(png_files, start=1):
             print(f"Page {i}/{len(png_files)}: {os.path.basename(png)}", flush=True)
-            page_pdf = os.path.join(tmp, f"page_{i}.pdf")
-            process_page(engine, png, args.dpi, args.lang, min_conf, args.jpeg_quality,
-                         args.single_orientation, args.keep_wires, fixer, page_pdf)
-            page_pdfs.append(page_pdf)
+            pages.append(ocr_page(engine, png, args.dpi, args.lang, min_conf, args.jpeg_quality,
+                                  args.single_orientation, args.keep_wires, fixer))
 
-        print("Assembling final PDF...", flush=True)
-        writer = PdfWriter()
-        for p in page_pdfs:
-            reader = PdfReader(p)
-            for page in reader.pages:
-                writer.add_page(page)
-        with open(args.output_pdf, "wb") as f:
-            writer.write(f)
+        print("Writing the searchable PDF...", flush=True)
+        from . import __version__
+        write_pdf(args.output_pdf, pages, args.dpi,
+                  {"tool": f"schematic-ocr {__version__}", "engine": engine.name,
+                   "source": os.path.basename(args.input_pdf)})
 
     print(f"Done: {args.output_pdf}")
+    print(f'To check and correct the words:  schematic-ocr edit "{args.output_pdf}"')
 
 
 if __name__ == "__main__":

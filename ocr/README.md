@@ -29,6 +29,9 @@ To help with hand lettering it also:
 
 Neither changes how the page looks: the output page is always the original scan.
 
+OCR on old hand lettering is never perfect, so there's also an **editor** for checking
+and correcting the words afterwards (see [Correcting the words](#correcting-the-words)).
+
 It also fixes a common scanner quirk where the visible page (CropBox) is smaller
 than the full page (MediaBox), which otherwise gives blank or squashed results.
 
@@ -67,7 +70,7 @@ first time docTR runs it downloads its models (about 200 MB).
 `schematic_ocr-<version>-py3-none-any.whl` file from the latest `ocr-v...` release, then:
 
 ```bash
-pipx install ./schematic_ocr-1.1.0-py3-none-any.whl
+pipx install ./schematic_ocr-1.2.0-py3-none-any.whl
 pipx inject schematic-ocr "python-doctr[torch]"
 ```
 
@@ -117,6 +120,41 @@ Open the new PDF in Preview, Acrobat or any PDF viewer and search it.
 - Word fixing can occasionally add a word that isn't really there. Use `--no-word-fix`
   if that bothers you.
 
+## Correcting the words
+
+```bash
+schematic-ocr edit "Lady Luck schematic OCR.pdf"
+```
+
+This opens an editor in your web browser with a box around every word that was read:
+green for confident readings, amber and red for doubtful ones, blue for ones you've checked.
+Hover over a box to see what it was read as (or press L to see every reading at once). The
+selected word is shown enlarged in the side panel - turned upright, even for sideways labels -
+next to its text, so you can compare the two without squinting at the page.
+
+- **Next to check** (or Tab) jumps to the next doubtful word in reading order. Type the
+  right text and press Enter (or Tab, to keep going); press Delete if it isn't a word at all.
+- **Shift-drag** draws a box round a label that was missed, then type what it says. Use the
+  direction buttons (or R) for sideways labels.
+- **Alt-drag** selects everything in an area, e.g. junk read from a drawing, to delete at once.
+- **Join as one phrase** (select several words, then press J) makes them one box holding the
+  whole phrase, e.g. `INSERT DISPLAY LITES`. A search for the whole phrase then works in every
+  PDF viewer; without it, some viewers only find the words one at a time. Each word on its
+  own is still found.
+- **Fixing a box:** drag the selected box's corners or edges to resize it, or drag inside it
+  to move it. Or press B (**Redraw box**) and drag a new box round the word or phrase - handy
+  after joining words, so the box fits the phrase.
+- **Also searchable as** adds other words at the same spot - handy for abbreviations
+  (`BLU` also as `BLUE`) or for alternative part numbers.
+- **Find on page** shows what a search in a PDF viewer would find.
+- **Save** (Cmd-S / Ctrl-S) rebuilds the PDF with your corrections in a few seconds. The page
+  isn't read again and the scan isn't re-compressed.
+
+The words are kept inside the PDF itself (as a small attached file), so you can close the
+editor and carry on another day, or send the PDF to someone else to carry on. The editor runs
+only on your computer; press Ctrl-C in the terminal to stop it. It only works on PDFs made by
+schematic-ocr 1.2 or later.
+
 ## Troubleshooting
 
 - **"WARNING: using the Tesseract engine"** - docTR isn't installed in the tool's
@@ -127,6 +165,8 @@ Open the new PDF in Preview, Acrobat or any PDF viewer and search it.
   open a new terminal.
 - **`schematic-ocr: command not found`** after pipx - run `pipx ensurepath` and open a
   new terminal.
+- **"has no schematic-ocr words in it"** from `schematic-ocr edit` - the PDF was made by an
+  older version (or another tool). Run schematic-ocr on the original scan again.
 - **Blank or empty output pages** - make sure the input really is a scan (an image).
   PDFs that already have text don't need this tool.
 
@@ -134,8 +174,8 @@ Open the new PDF in Preview, Acrobat or any PDF viewer and search it.
 
 The version is in `src/schematic_ocr/__init__.py`. To publish a new one:
 
-1. Change `__version__` (e.g. to `1.2.0`) and commit.
-2. Tag and push: `git tag ocr-v1.2.0 && git push origin ocr-v1.2.0`
+1. Change `__version__` (e.g. to `1.3.0`) and commit.
+2. Tag and push: `git tag ocr-v1.3.0 && git push origin ocr-v1.3.0`
 
 GitHub Actions (`.github/workflows/release-ocr.yml`) then builds the wheel and source
 archive and attaches them to a GitHub Release named for the tag. To build locally:

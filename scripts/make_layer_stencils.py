@@ -138,10 +138,13 @@ def offset_subpath(sp, d, inside_test):
 
 def evenodd_poly(d):
     """SVG path data -> one shapely shape, filled the even-odd way (a path inside another makes
-    a hole)."""
+    a hole). `d` may be a list of several paths' data: each is read on its own (joining them
+    into one string would make a path that starts with a relative "m" start from where the
+    previous one ended, far from where it is drawn)."""
     acc = Polygon()
-    for r in path_to_rings(d):
-        if len(r) > 2: acc = acc.symmetric_difference(Polygon(r).buffer(0))
+    for one in ([d] if isinstance(d, str) else d):
+        for r in path_to_rings(one):
+            if len(r) > 2: acc = acc.symmetric_difference(Polygon(r).buffer(0))
     return acc
 
 def _arc_to_cubics(p0, rx, ry, phi, fa, fs, p1):
@@ -408,7 +411,7 @@ def strip_keyline(root, layers, quiet=False):
         near = band.buffer(2.0)
         kept_layers = []
         for lab, fill, paths in layers:
-            poly = evenodd_poly(' '.join(p.get('d') for p in paths))
+            poly = evenodd_poly([p.get('d') for p in paths])
             comps = [c for c in getattr(poly, 'geoms', [poly]) if c.area > 1.0]
             key = [c for c in comps if c.difference(near).area < 0.02 * c.area]
             if not key: kept_layers.append((lab, fill, paths)); continue
@@ -463,11 +466,11 @@ def prepare(a, generator='make_layer_stencils.py'):
     merged = merged_border_layers(root, getattr(a, 'width', None)) if (getattr(a, 'merge_border', False) and a.except_keyline) else set()
 
     # geometry for bounds / reporting
-    geo = {lab: evenodd_poly(' '.join(p.get('d') for p in ps)) for lab, _, ps in layers}
+    geo = {lab: evenodd_poly([p.get('d') for p in ps]) for lab, _, ps in layers}
     allg = Polygon()
     for g in geo.values(): allg = allg.union(g)
     area_d = ' '.join(p.get('d') for p in area) if area else None
-    if area_d: allg = allg.union(evenodd_poly(area_d))
+    if area_d: allg = allg.union(evenodd_poly([p.get('d') for p in area]))
     if a.except_keyline:
         # the keyline is part of the piece even when another stencil (or the "border" layer)
         # cuts it: keep the marks, windows and trim run-outs clear of it

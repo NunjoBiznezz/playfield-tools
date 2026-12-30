@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schematic OCR editor</title>
+<style>
+  :root {
+    --bg: #f4f3ef; --panel: #ffffff; --ink: #1d1f22; --muted: #6b6f76; --line: #dcdad3;
+    --accent: #2457c5; --accent-ink: #ffffff;
+    --good: #1f8a4c; --maybe: #c98a06; --poor: #cc3b2f; --user: #2457c5; --sel: #c2188f;
+    --hit: rgba(255, 214, 0, .45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #17181b; --panel: #222429; --ink: #e9e9ea; --muted: #a0a4ab; --line: #383b42;
+            --accent: #6d97ff; --accent-ink: #0d1220; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+               font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr 300px; }
+  header { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+           padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; white-space: nowrap;
+              overflow: hidden; text-overflow: ellipsis; max-width: 28ch; }
+  .group { display: flex; gap: 4px; align-items: center; }
+  .spacer { flex: 1; }
+  button, select, input { font: inherit; color: inherit; }
+  button, select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+                   padding: 4px 10px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.on { background: var(--ink); color: var(--panel); }
+  input[type=text], input[type=search], input[type=number] { background: var(--bg);
+           border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #status { color: var(--muted); min-width: 14ch; }
+  #status.dirty { color: var(--maybe); }
+  #status.err { color: var(--poor); }
+  #scroller { overflow: auto; position: relative; cursor: grab; background: #8d8b86; }
+  #scroller.panning { cursor: grabbing; }
+  #page { position: relative; margin: 16px auto; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.3);
+          transform-origin: 0 0; }
+  #page img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
+  #overlay { position: absolute; inset: 0; }
+  .w { position: absolute; border: 1.5px solid var(--good); border-radius: 2px; cursor: pointer; }
+  .w.maybe { border-color: var(--maybe); }
+  .w.poor { border-color: var(--poor); }
+  .w.user, .w.ok { border-color: var(--user); }
+  .w.hit { background: var(--hit); }
+  .w.sel { border: 2.5px solid var(--sel); box-shadow: 0 0 0 2px rgba(194,24,143,.25); z-index: 2; }
+  .lbl { position: absolute; left: 50%; top: 50%; white-space: nowrap; pointer-events: none;
+         font: 600 11px/1.1 ui-monospace, Menlo, Consolas, monospace; padding: 0 3px; border-radius: 3px;
+         background: rgba(255,255,255,.92); color: #111; box-shadow: 0 0 0 1px rgba(0,0,0,.15); }
+  .w.poor .lbl { color: var(--poor); }
+  .lbl { display: none; }
+  .show-labels .lbl, .w:hover .lbl, .w.sel .lbl { display: block; }
+  .show-labels .lbl { opacity: .85; }
+  .w:hover { z-index: 3; }
+  .w:hover .lbl { opacity: 1; z-index: 3; }
+  .w.sel .lbl { background: var(--sel); color: #fff; opacity: 1; }
+  #previewBox { margin: 4px 0 2px; background: #fff; border: 1px solid var(--line); border-radius: 6px;
+                display: grid; place-items: center; min-height: 60px; padding: 6px; }
+  #wPreview { max-width: 100%; display: block; }
+  .w.sel.one { cursor: move; }
+  .hdl { position: absolute; width: 10px; height: 10px; background: #fff; border: 2px solid var(--sel);
+         border-radius: 2px; z-index: 4; }
+  .hdl[data-h=nw] { left: -6px; top: -6px; cursor: nwse-resize; }
+  .hdl[data-h=n]  { left: calc(50% - 5px); top: -6px; cursor: ns-resize; }
+  .hdl[data-h=ne] { right: -6px; top: -6px; cursor: nesw-resize; }
+  .hdl[data-h=e]  { right: -6px; top: calc(50% - 5px); cursor: ew-resize; }
+  .hdl[data-h=se] { right: -6px; bottom: -6px; cursor: nwse-resize; }
+  .hdl[data-h=s]  { left: calc(50% - 5px); bottom: -6px; cursor: ns-resize; }
+  .hdl[data-h=sw] { left: -6px; bottom: -6px; cursor: nesw-resize; }
+  .hdl[data-h=w]  { left: -6px; top: calc(50% - 5px); cursor: ew-resize; }
+  #scroller.redraw, #scroller.redraw .w { cursor: crosshair; }
+  #redrawBtn.on { background: var(--sel); color: #fff; border-color: var(--sel); }
+  #draft, #band { position: absolute; border: 2px dashed var(--sel); background: rgba(194,24,143,.08);
+                  pointer-events: none; display: none; }
+  #band { border-color: var(--accent); background: rgba(36,87,197,.08); }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 12px 14px; }
+  aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+             margin: 16px 0 6px; font-weight: 600; }
+  aside h2:first-child { margin-top: 0; }
+  label.f { display: block; margin: 8px 0 3px; color: var(--muted); font-size: 12px; }
+  aside input[type=text] { width: 100%; }
+  #wText { font: 600 16px ui-monospace, Menlo, Consolas, monospace; }
+  .dirs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .dirs button { padding: 4px 6px; font-size: 12px; }
+  .row { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .empty { color: var(--muted); }
+  dl.keys { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 12.5px; }
+  dl.keys dt { font: 600 11.5px ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
+  dl.keys dd { margin: 0; color: var(--muted); }
+  .legend span { display: inline-block; width: 10px; height: 10px; border: 2px solid; border-radius: 2px;
+                 margin: 0 4px 0 8px; vertical-align: -1px; }
+  .legend span:first-child { margin-left: 0; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg);
+             font-size: 16px; z-index: 10; }
+</style>
+</head>
+<body>
+<div id="loading">Loading…</div>
+<header>
+  <h1 id="fileName">Schematic OCR editor</h1>
+  <div class="group" id="pageGroup" hidden>
+    <select id="pageSel" aria-label="Page"></select>
+  </div>
+  <div class="group">
+    <button id="zoomOut" title="Zoom out ( - )">−</button>
+    <button id="zoomFit" title="Fit width ( 0 )">Fit</button>
+    <button id="zoomIn" title="Zoom in ( + )">+</button>
+  </div>
+  <button id="labelsBtn" title="Show every reading on the page ( L ). Without it, hover over a box to see its reading.">Readings</button>
+  <div class="group">
+    <input id="search" type="search" placeholder="Find on page…" size="16" aria-label="Find">
+    <span id="hits" class="meta" style="margin:0"></span>
+  </div>
+  <div class="group">
+    <button id="nextBtn" title="Jump to the next low-confidence word ( Tab )">Next to check</button>
+    <label class="meta" style="margin:0">under <input id="thresh" type="number" min="1" max="100" value="85" style="width:4.2em">%</label>
+  </div>
+  <div class="spacer"></div>
+  <button id="undoBtn" title="Undo ( ⌘Z / Ctrl-Z )">Undo</button>
+  <span id="status">No changes</span>
+  <button id="saveBtn" class="primary" title="Save and rebuild the PDF ( ⌘S / Ctrl-S )">Save</button>
+</header>
+
+<main id="scroller">
+  <div id="page">
+    <img id="pageImg" alt="Schematic page">
+    <div id="overlay"></div>
+    <div id="draft"></div>
+    <div id="band"></div>
+  </div>
+</main>
+
+<aside>
+  <h2>Selected word</h2>
+  <div id="noSel" class="empty">Click a box to fix what was read, or press <b>Next to check</b>.</div>
+  <div id="multiSel" hidden>
+    <p><b id="multiCount"></b> words selected.</p>
+    <div class="row"><button id="multiJoin" title="Make them one box with the whole phrase ( J )">Join as one phrase</button></div>
+    <div class="row"><button id="multiDel">Delete them</button><button id="multiOk">Mark all right</button></div>
+    <p class="meta">Joining makes a search for the whole phrase (e.g. INSERT DISPLAY LITES) work in every PDF viewer. Each word on its own is still found.</p>
+  </div>
+  <div id="oneSel" hidden>
+    <label class="f">On the scan</label>
+    <div id="previewBox"><canvas id="wPreview" width="270" height="80" aria-label="The word on the scan, enlarged"></canvas></div>
+    <label class="f" for="wText">Text (press Enter to keep it, Tab to keep it and go to the next)</label>
+    <input id="wText" type="text" autocomplete="off" spellcheck="false">
+    <label class="f" for="wAlso">Also searchable as (comma between words)</label>
+    <input id="wAlso" type="text" autocomplete="off" spellcheck="false">
+    <label class="f">Text reads</label>
+    <div class="dirs">
+      <button data-r="0">→ left to right</button>
+      <button data-r="270">↑ bottom to top</button>
+      <button data-r="90">↓ top to bottom</button>
+      <button data-r="180">← upside down</button>
+    </div>
+    <div class="row">
+      <button id="redrawBtn" title="Drag a new box round the word or phrase ( B ). You can also drag the box's edges or corners, or drag inside it to move it.">Redraw box</button>
+    </div>
+    <div class="row">
+      <button id="okBtn" title="The reading is right ( Enter )">Looks right</button>
+      <button id="delBtn" title="Not a word ( Delete )">Delete</button>
+    </div>
+    <div class="meta" id="wMeta"></div>
+  </div>
+
+  <h2>Page</h2>
+  <div class="meta" id="stats" style="margin:0"></div>
+  <div class="meta legend"><span style="border-color:var(--good)"></span>sure
+    <span style="border-color:var(--maybe)"></span>unsure <span style="border-color:var(--poor)"></span>doubtful
+    <span style="border-color:var(--user)"></span>checked</div>
+
+  <h2>Keys</h2>
+  <dl class="keys">
+    <dt>click</dt><dd>select a word (shift-click: add more)</dd>
+    <dt>drag</dt><dd>move around the page</dd>
+    <dt>shift-drag</dt><dd>draw a box round a missed label</dd>
+    <dt>alt-drag</dt><dd>select every word in an area</dd>
+    <dt>Tab</dt><dd>next word to check</dd>
+    <dt>Enter</dt><dd>edit / keep the selected word</dd>
+    <dt>Delete</dt><dd>delete selected</dd>
+    <dt>R</dt><dd>turn the selected word's direction</dd>
+    <dt>J</dt><dd>join selected words into one phrase</dd>
+    <dt>edges</dt><dd>drag the selected box's corners or edges to resize it, or inside it to move it</dd>
+    <dt>B</dt><dd>redraw the selected box: drag a new one round the word</dd>
+    <dt>hover</dt><dd>see what a box was read as</dd>
+    <dt>L</dt><dd>show / hide every reading</dd>
+    <dt>+ − 0</dt><dd>zoom in, out, fit width</dd>
+    <dt>⌘Z</dt><dd>undo</dd>
+    <dt>⌘S</dt><dd>save (rebuilds the PDF)</dd>
+    <dt>Esc</dt><dd>deselect</dd>
+  </dl>
+  <p class="meta">Saving updates the PDF itself. Close this tab, then press Ctrl-C in the terminal when you're done.</p>
+</aside>
+
+<script>
+(() => {
+  "use strict";
+  // ANGLE: degrees (counter-clockwise, as on the PDF page) each reading direction is drawn at
+  const ANGLE = {0: 0, 90: 270, 180: 180, 270: 90};
+  const NEXT_R = {0: 270, 270: 90, 90: 180, 180: 0};
+  const LABEL_MIN_SCALE = 0.45;  // readings only once zoomed in enough to read them
+  const $ = (id) => document.getElementById(id);
+  const scroller = $("scroller"), pageEl = $("page"), img = $("pageImg"), overlay = $("overlay");
+
+  let data = null;          // {file, dpi, pages: [{width, height, words: [...]}]}
+  let pageNo = 0, scale = 1, uid = 1;
+  let selected = new Set(); // word ids
+  let undo = [], dirty = false, saving = false, cameFromNext = false;
+  let showLabels = false;   // every reading at once; otherwise only hovered / selected
+  let panelId = null;
+  let redrawMode = false;   // next drag on the page replaces the selected word's box       // the word the side panel is showing
+
+  const page = () => data.pages[pageNo];
+  const words = () => page().words;
+  const byId = (id) => words().find((w) => w.id === id);
+  const threshold = () => Number($("thresh").value) || 85;
+
+  // ---------- loading ----------
+  fetch("/data").then((r) => r.json()).then((d) => {
+    data = d;
+    data.pages.forEach((p) => p.words.forEach((w) => { w.id = uid++; }));
+    document.title = d.file + " – Schematic OCR editor";
+    $("fileName").textContent = d.file;
+    $("fileName").title = d.file;
+    if (d.pages.length > 1) {
+      $("pageGroup").hidden = false;
+      d.pages.forEach((_, i) => $("pageSel").add(new Option(`Page ${i + 1} of ${d.pages.length}`, i)));
+    }
+    showPage(0);
+    $("loading").remove();
+  }).catch((e) => { $("loading").textContent = "Couldn't load the words: " + e; });
+
+  function showPage(n) {
+    pageNo = n;
+    selected.clear();
+    img.src = `/page/${n}.jpg`;
+    zoomFit();
+  }
+
+  // ---------- drawing ----------
+  function frameSize(w) {  // width/height along the text direction, in page pixels
+    const bw = w.box[2] - w.box[0], bh = w.box[3] - w.box[1];
+    return (w.r === 0 || w.r === 180) ? [bw, bh] : [bh, bw];
+  }
+  function cls(w) {
+    if (w.src === "user" || w.ok) return "ok";
+    if (w.conf >= 85) return "";
+    return w.conf >= 65 ? "maybe" : "poor";
+  }
+  function matches(w, q) {
+    if (!q) return false;
+    const t = (s) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const qq = t(q);
+    return qq && [w.text, ...(w.also || [])].some((s) => t(s).includes(qq));
+  }
+  function render() {
+    const q = $("search").value.trim();
+    const parts = [];
+    let hits = 0;
+    const one = selected.size === 1 ? [...selected][0] : null;
+    const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((h) => `<div class="hdl" data-h="${h}"></div>`).join("");
+    for (const w of words()) {
+      const [x0, y0, x1, y1] = w.box;
+      const hit = matches(w, q);
+      if (hit) hits++;
+      const [, fh] = frameSize(w);
+      // reading label: centred on the box, turned with the text, sitting just "above" it
+      const off = fh * scale / 2 + 3;
+      const lbl = esc(w.text) + (w.also && w.also.length ? ` <span style="opacity:.6">(${esc(w.also.join(", "))})</span>` : "");
+      parts.push(`<div class="w ${cls(w)}${hit ? " hit" : ""}${selected.has(w.id) ? " sel" : ""}${w.id === one ? " one" : ""}" data-id="${w.id}" ` +
+        `style="left:${x0 * scale}px;top:${y0 * scale}px;width:${(x1 - x0) * scale}px;height:${(y1 - y0) * scale}px" ` +
+        `title="${esc(w.text)} (${w.conf}%)">${w.id === one ? handles : ""}<div class="lbl" style="transform:translate(-50%,-50%) rotate(${-ANGLE[w.r]}deg) translateY(-${off}px) translateY(-50%)">${lbl}</div></div>`);
+    }
+    overlay.innerHTML = parts.join("");
+    overlay.classList.toggle("show-labels", showLabels && scale >= LABEL_MIN_SCALE);
+    $("hits").textContent = q ? `${hits} found` : "";
+    const ws = words(), checked = ws.filter((w) => w.ok || w.src === "user").length;
+    const toCheck = ws.filter((w) => needsCheck(w)).length;
+    $("stats").innerHTML = `${ws.length} words · ${checked} checked · <b>${toCheck}</b> left to check (under ${threshold()}%)`;
+    renderPanel();
+  }
+  // The selected word, cut from the scan, enlarged and turned upright (sideways labels too).
+  function drawPreview(w) {
+    const cv = $("wPreview"), ctx = cv.getContext("2d");
+    if (!img.complete || !img.naturalWidth) { img.addEventListener("load", () => renderPanel(), {once: true}); return; }
+    const k = img.naturalWidth / page().width;        // page pixels -> image pixels (normally 1)
+    const [, fh] = frameSize(w);
+    const pad = Math.max(6, fh * 0.6);
+    const sx = Math.max(0, w.box[0] - pad), sy = Math.max(0, w.box[1] - pad);
+    const sw = Math.min(page().width, w.box[2] + pad) - sx, sh = Math.min(page().height, w.box[3] + pad) - sy;
+    const side = w.r === 90 || w.r === 270;
+    const uw = side ? sh : sw, uh = side ? sw : sh;   // size once upright
+    const maxW = cv.parentElement.clientWidth - 14 || 260, maxH = 140;
+    const s = Math.min(maxW / uw, maxH / uh, 6);
+    cv.width = Math.round(uw * s); cv.height = Math.round(uh * s);
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.save();
+    ctx.translate(cv.width / 2, cv.height / 2);
+    ctx.rotate(-w.r * Math.PI / 180);                 // turn it the way it was read
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, sx * k, sy * k, sw * k, sh * k, -sw * s / 2, -sh * s / 2, sw * s, sh * s);
+    // outline the word's box
+    ctx.strokeStyle = "rgba(194,24,143,.8)"; ctx.lineWidth = 1.5;
+    ctx.strokeRect((w.box[0] - sx - sw / 2) * s, (w.box[1] - sy - sh / 2) * s, (w.box[2] - w.box[0]) * s, (w.box[3] - w.box[1]) * s);
+    ctx.restore();
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+  }
+  function renderPanel() {
+    const n = selected.size;
+    if (n !== 1) panelId = null;
+    $("noSel").hidden = n !== 0;
+    $("multiSel").hidden = n < 2;
+    $("oneSel").hidden = n !== 1;
+    if (n >= 2) $("multiCount").textContent = n;
+    if (n === 1) {
+      const w = byId([...selected][0]);
+      const fresh = w.id !== panelId;  // a different word: always show its text
+      panelId = w.id;
+      if (fresh || document.activeElement !== $("wText")) $("wText").value = w.text;
+      if (fresh || document.activeElement !== $("wAlso")) $("wAlso").value = (w.also || []).join(", ");
+      document.querySelectorAll(".dirs button").forEach((b) => b.classList.toggle("on", Number(b.dataset.r) === w.r));
+      drawPreview(w);
+      $("wMeta").textContent = w.src === "user" ? "Corrected or added by you." :
+        `Read with ${w.conf}% confidence${w.ok ? " · marked right" : ""}.`;
+    }
+  }
+
+  // ---------- zoom ----------
+  function setScale(s, cx, cy) {
+    const old = scale;
+    scale = Math.max(0.05, Math.min(6, s));
+    // keep the point under (cx, cy) - or the middle of the view - in place
+    const r = scroller.getBoundingClientRect();
+    const vx = cx === undefined ? r.width / 2 : cx - r.left, vy = cy === undefined ? r.height / 2 : cy - r.top;
+    const px = (scroller.scrollLeft + vx - pageEl.offsetLeft) / old, py = (scroller.scrollTop + vy - pageEl.offsetTop) / old;
+    pageEl.style.width = page().width * scale + "px";
+    pageEl.style.height = page().height * scale + "px";
+    render();
+    scroller.scrollLeft = px * scale + pageEl.offsetLeft - vx;
+    scroller.scrollTop = py * scale + pageEl.offsetTop - vy;
+  }
+  function zoomFit() { scale = 1; setScale((scroller.clientWidth - 40) / page().width); scroller.scrollTop = 0; }
+  $("zoomIn").onclick = () => setScale(scale * 1.25);
+  $("zoomOut").onclick = () => setScale(scale / 1.25);
+  $("zoomFit").onclick = zoomFit;
+  scroller.addEventListener("wheel", (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;   // pinch / ctrl-wheel zooms, plain wheel scrolls
+    e.preventDefault();
+    setScale(scale * Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY);
+  }, {passive: false});
+
+  // ---------- changes and undo ----------
+  function snapshot() {
+    undo.push({pageNo, words: JSON.stringify(words())});
+    if (undo.length > 300) undo.shift();
+    markDirty();
+  }
+  function markDirty() { dirty = true; setStatus("Not saved", "dirty"); }
+  function doUndo() {
+    const s = undo.pop();
+    if (!s) return;
+    data.pages[s.pageNo].words = JSON.parse(s.words);
+    if (s.pageNo !== pageNo) { $("pageSel").value = s.pageNo; showPage(s.pageNo); }
+    selected = new Set([...selected].filter((id) => byId(id)));
+    markDirty();
+    render();
+  }
+  function setStatus(t, c) { const s = $("status"); s.textContent = t; s.className = c || ""; }
+
+  function applyEdits(w) {  // from the panel's inputs
+    const text = $("wText").value.trim();
+    const also = $("wAlso").value.split(",").map((s) => s.trim()).filter(Boolean);
+    if (!text && !also.length) { deleteSelected(); return false; }
+    const changed = text !== w.text || JSON.stringify(also) !== JSON.stringify(w.also || []);
+    if (changed || !w.ok) snapshot();
+    if (changed) { w.text = text || also.shift(); w.also = also; w.src = "user"; }
+    w.ok = true;
+    return true;
+  }
+  function deleteSelected() {
+    if (!selected.size) return;
+    snapshot();
+    page().words = words().filter((w) => !selected.has(w.id));
+    selected.clear();
+    render();
+  }
+  // Join the selected words into one word holding the whole phrase, in reading order.
+  function joinSelected() {
+    if (selected.size < 2) return;
+    const ws = words().filter((w) => selected.has(w.id));
+    // direction: the one most of the words read in
+    const count = {};
+    ws.forEach((w) => { count[w.r] = (count[w.r] || 0) + 1; });
+    const r = Number(Object.keys(count).sort((a, b) => count[b] - count[a])[0]);
+    // position along the text (fx) and across it (fy, which grows line by line)
+    const frame = (w) => {
+      const cx = (w.box[0] + w.box[2]) / 2, cy = (w.box[1] + w.box[3]) / 2;
+      return {0: [cx, cy], 180: [-cx, -cy], 90: [cy, -cx], 270: [-cy, cx]}[r];
+    };
+    const heights = ws.map((w) => frameSize(w)[1]).sort((a, b) => a - b);
+    const h = heights[Math.floor(heights.length / 2)];
+    ws.sort((a, b) => {
+      const [ax, ay] = frame(a), [bx, by] = frame(b);
+      return Math.round(ay / (h * 0.7)) - Math.round(by / (h * 0.7)) || ax - bx;
+    });
+    snapshot();
+    const also = [...new Set(ws.flatMap((w) => w.also || []))];
+    const joined = {
+      id: uid++, text: ws.map((w) => w.text).join(" "), also, r,
+      conf: Math.min(...ws.map((w) => w.conf)), src: "user", ok: true, h: Math.round(h),
+      box: [Math.min(...ws.map((w) => w.box[0])), Math.min(...ws.map((w) => w.box[1])),
+            Math.max(...ws.map((w) => w.box[2])), Math.max(...ws.map((w) => w.box[3]))],
+    };
+    const first = words().indexOf(ws[0]);
+    page().words = words().filter((w) => !selected.has(w.id));
+    page().words.splice(Math.min(first, page().words.length), 0, joined);
+    cameFromNext = false;
+    select([joined.id]);
+  }
+  function rotateSelected(r) {
+    if (selected.size !== 1) return;
+    const w = byId([...selected][0]);
+    snapshot();
+    w.r = r === undefined ? NEXT_R[w.r] : r;
+    w.src = "user";
+    render();
+  }
+
+  // ---------- selection & review ----------
+  function select(ids, focusText) {
+    selected = new Set(ids);
+    if (redrawMode) setRedraw(false);
+    render();
+    if (focusText && selected.size === 1) { $("wText").focus(); $("wText").select(); }
+  }
+  function needsCheck(w) { return !w.ok && w.src !== "user" && w.conf < threshold(); }
+  function readingOrder(a, b) {
+    const ay = Math.round(a.box[1] / 25), by = Math.round(b.box[1] / 25);
+    return ay - by || a.box[0] - b.box[0];
+  }
+  function nextToCheck() {
+    const list = words().filter(needsCheck).sort(readingOrder);
+    if (!list.length) { setStatus(dirty ? "Not saved" : "Nothing left to check", dirty ? "dirty" : ""); select([]); return; }
+    const cur = selected.size === 1 ? byId([...selected][0]) : null;
+    const next = (cur && list.find((w) => readingOrder(w, cur) > 0)) || list[0];
+    cameFromNext = true;
+    select([next.id], true);
+    scrollTo(next);
+  }
+  function scrollTo(w) {
+    if (scale < 0.9) setScale(1.0);  // jumping to a word: make it big enough to read
+    const [x0, y0, x1, y1] = w.box;
+    const cx = ((x0 + x1) / 2) * scale + pageEl.offsetLeft, cy = ((y0 + y1) / 2) * scale + pageEl.offsetTop;
+    const vw = scroller.clientWidth, vh = scroller.clientHeight;
+    if (cx < scroller.scrollLeft + 80 || cx > scroller.scrollLeft + vw - 80 ||
+        cy < scroller.scrollTop + 80 || cy > scroller.scrollTop + vh - 80) {
+      scroller.scrollTo({left: cx - vw / 2, top: cy - vh / 2, behavior: "smooth"});
+    }
+  }
+  $("nextBtn").onclick = nextToCheck;
+  $("thresh").onchange = render;
+
+  // ---------- panel ----------
+  $("wText").addEventListener("keydown", (e) => {
+    const w = selected.size === 1 && byId([...selected][0]);
+    if (!w) return;
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      if (!applyEdits(w)) return;
+      if (e.key === "Tab" || cameFromNext) nextToCheck(); else { $("wText").blur(); render(); }
+    } else if (e.key === "Escape") {
+      $("wText").value = w.text; $("wText").blur(); cameFromNext = false;
+    }
+  });
+  $("wAlso").addEventListener("keydown", (e) => {
+    const w = selected.size === 1 && byId([...selected][0]);
+    if (w && e.key === "Enter") { e.preventDefault(); applyEdits(w); $("wAlso").blur(); render(); }
+  });
+  document.querySelectorAll(".dirs button").forEach((b) => b.onclick = () => rotateSelected(Number(b.dataset.r)));
+  $("okBtn").onclick = () => {
+    const w = selected.size === 1 && byId([...selected][0]);
+    if (w && applyEdits(w)) { if (cameFromNext) nextToCheck(); else render(); }
+  };
+  $("redrawBtn").onclick = () => setRedraw(!redrawMode);
+  $("delBtn").onclick = () => { deleteSelected(); if (cameFromNext) nextToCheck(); };
+  $("multiDel").onclick = deleteSelected;
+  $("multiJoin").onclick = joinSelected;
+  $("multiOk").onclick = () => { snapshot(); words().forEach((w) => { if (selected.has(w.id)) w.ok = true; }); render(); };
+  $("labelsBtn").onclick = () => { showLabels = !showLabels; $("labelsBtn").classList.toggle("on", showLabels); render(); };
+  $("search").addEventListener("input", render);
+  $("search").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const q = $("search").value.trim();
+    const list = words().filter((w) => matches(w, q)).sort(readingOrder);
+    if (!list.length) return;
+    const cur = selected.size === 1 ? byId([...selected][0]) : null;
+    const next = (cur && list.find((w) => readingOrder(w, cur) > 0)) || list[0];
+    cameFromNext = false;
+    select([next.id]);
+    scrollTo(next);
+  });
+  $("pageSel").onchange = (e) => showPage(Number(e.target.value));
+  $("undoBtn").onclick = doUndo;
+
+  // ---------- mouse on the page ----------
+  function pagePoint(e) {
+    const r = pageEl.getBoundingClientRect();
+    return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
+  }
+  function showRect(el, a, b) {
+    const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]);
+    Object.assign(el.style, {display: "block", left: x0 * scale + "px", top: y0 * scale + "px",
+      width: Math.abs(b[0] - a[0]) * scale + "px", height: Math.abs(b[1] - a[1]) * scale + "px"});
+  }
+  let drag = null;
+  function setRedraw(on) {
+    redrawMode = on && selected.size === 1;
+    scroller.classList.toggle("redraw", redrawMode);
+    $("redrawBtn").classList.toggle("on", redrawMode);
+    if (redrawMode) setStatus("Drag a box round the word or phrase (Esc to cancel)");
+    else setStatus(dirty ? "Not saved" : "No changes", dirty ? "dirty" : "");
+  }
+  function boxEl(id) { return overlay.querySelector(`.w[data-id="${id}"]`); }
+  function placeEl(el, b) {
+    Object.assign(el.style, {left: b[0] * scale + "px", top: b[1] * scale + "px",
+      width: (b[2] - b[0]) * scale + "px", height: (b[3] - b[1]) * scale + "px"});
+  }
+  function setBox(w, b) {  // tidy, clamp to the page, keep a minimum size
+    let [x0, y0, x1, y1] = b;
+    if (x1 < x0) [x0, x1] = [x1, x0];
+    if (y1 < y0) [y0, y1] = [y1, y0];
+    x0 = Math.max(0, x0); y0 = Math.max(0, y0);
+    x1 = Math.min(page().width, Math.max(x1, x0 + 4)); y1 = Math.min(page().height, Math.max(y1, y0 + 4));
+    w.box = [Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1)];
+  }
+  scroller.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    const one = selected.size === 1 ? byId([...selected][0]) : null;
+    if (redrawMode && one) {
+      drag = {kind: "redraw", start: pagePoint(e), w: one};
+      e.preventDefault();
+      return;
+    }
+    const hdl = e.target.closest(".hdl");
+    if (hdl && one) {
+      drag = {kind: "resize", h: hdl.dataset.h, w: one, start: pagePoint(e), orig: [...one.box], moved: false};
+      e.preventDefault();
+      return;
+    }
+    const box = e.target.closest(".w");
+    if (box && one && Number(box.dataset.id) === one.id && !e.shiftKey && !e.altKey) {
+      drag = {kind: "move", w: one, start: pagePoint(e), orig: [...one.box], moved: false};
+      e.preventDefault();
+      return;
+    }
+    if (box && !e.altKey && !(e.shiftKey && !box)) {
+      const id = Number(box.dataset.id);
+      cameFromNext = false;
+      if (e.shiftKey) { const s = new Set(selected); s.has(id) ? s.delete(id) : s.add(id); select([...s]); }
+      else select([id]);
+      e.preventDefault();
+      return;
+    }
+    const start = pagePoint(e);
+    if (e.shiftKey) drag = {kind: "draw", start};
+    else if (e.altKey) drag = {kind: "band", start};
+    else drag = {kind: "pan", x: e.clientX, y: e.clientY, sl: scroller.scrollLeft, st: scroller.scrollTop, moved: false};
+    if (drag.kind === "pan") scroller.classList.add("panning");
+    e.preventDefault();
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    if (drag.kind === "pan") {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      scroller.scrollLeft = drag.sl - dx; scroller.scrollTop = drag.st - dy;
+    } else if (drag.kind === "resize" || drag.kind === "move") {
+      const p = pagePoint(e), dx = p[0] - drag.start[0], dy = p[1] - drag.start[1];
+      if (!drag.moved) {
+        if (Math.abs(dx) + Math.abs(dy) < 2 / scale) return;
+        drag.moved = true;
+        snapshot();
+      }
+      const [x0, y0, x1, y1] = drag.orig;
+      let b;
+      if (drag.kind === "move") b = [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+      else {
+        const h = drag.h;
+        b = [h.includes("w") ? x0 + dx : x0, h.includes("n") ? y0 + dy : y0,
+             h.includes("e") ? x1 + dx : x1, h.includes("s") ? y1 + dy : y1];
+      }
+      if (drag.kind === "move") {  // keep the whole box on the page
+        const bw = x1 - x0, bh = y1 - y0;
+        b[0] = Math.max(0, Math.min(page().width - bw, b[0])); b[1] = Math.max(0, Math.min(page().height - bh, b[1]));
+        b[2] = b[0] + bw; b[3] = b[1] + bh;
+      }
+      setBox(drag.w, b);
+      const el = boxEl(drag.w.id);
+      if (el) placeEl(el, drag.w.box);
+    } else if (drag.kind === "redraw") {
+      showRect($("draft"), drag.start, pagePoint(e));
+    } else {
+      showRect(drag.kind === "draw" ? $("draft") : $("band"), drag.start, pagePoint(e));
+    }
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    scroller.classList.remove("panning");
+    $("draft").style.display = "none"; $("band").style.display = "none";
+    if (d.kind === "pan") { if (!d.moved) select([]); return; }
+    if (d.kind === "resize" || d.kind === "move") {
+      if (d.moved) { d.w.src = "user"; d.w.ok = true; render(); }
+      return;
+    }
+    const end = pagePoint(e);
+    if (d.kind === "redraw") {
+      setRedraw(false);
+      if (Math.abs(end[0] - d.start[0]) < 4 || Math.abs(end[1] - d.start[1]) < 4) return;
+      snapshot();
+      setBox(d.w, [d.start[0], d.start[1], end[0], end[1]]);
+      d.w.src = "user"; d.w.ok = true;
+      delete d.w.h;  // a box drawn by hand fits the text: no separate letter height
+      render();
+      return;
+    }
+    const x0 = Math.max(0, Math.min(d.start[0], end[0])), x1 = Math.min(page().width, Math.max(d.start[0], end[0]));
+    const y0 = Math.max(0, Math.min(d.start[1], end[1])), y1 = Math.min(page().height, Math.max(d.start[1], end[1]));
+    if (x1 - x0 < 4 || y1 - y0 < 4) return;
+    if (d.kind === "band") {
+      select(words().filter((w) => w.box[0] >= x0 && w.box[2] <= x1 && w.box[1] >= y0 && w.box[3] <= y1).map((w) => w.id));
+      return;
+    }
+    snapshot();
+    const w = {id: uid++, text: "", conf: 100, r: (y1 - y0) > 1.5 * (x1 - x0) ? 270 : 0,
+               box: [Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1)], src: "user", ok: true};
+    words().push(w);
+    cameFromNext = false;
+    select([w.id], true);
+  });
+  scroller.addEventListener("dblclick", (e) => { if (e.target.closest(".w")) { $("wText").focus(); $("wText").select(); } });
+
+  // ---------- keys ----------
+  document.addEventListener("keydown", (e) => {
+    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); save(); return; }
+    if (mod && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); doUndo(); return; }
+    if (typing || mod) return;
+    switch (e.key) {
+      case "Tab": e.preventDefault(); nextToCheck(); break;
+      case "Enter": if (selected.size === 1) { e.preventDefault(); $("wText").focus(); $("wText").select(); } break;
+      case "Delete": case "Backspace": e.preventDefault(); deleteSelected(); if (cameFromNext) nextToCheck(); break;
+      case "Escape": if (redrawMode) { setRedraw(false); break; } cameFromNext = false; select([]); break;
+      case "r": case "R": rotateSelected(); break;
+      case "j": case "J": e.preventDefault(); joinSelected(); break;
+      case "b": case "B": e.preventDefault(); setRedraw(!redrawMode); break;
+      case "l": case "L": $("labelsBtn").click(); break;
+      case "+": case "=": setScale(scale * 1.25); break;
+      case "-": case "_": setScale(scale / 1.25); break;
+      case "0": zoomFit(); break;
+    }
+  });
+
+  // ---------- saving ----------
+  function save() {
+    if (saving) return;
+    saving = true;
+    setStatus("Saving…");
+    const body = {pages: data.pages.map((p) => ({words: p.words.map(({id, ...w}) => w)}))};
+    fetch("/save", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
+      .then((r) => r.json())
+      .then((res) => {
+        if (!res.ok) throw new Error(res.error || "save failed");
+        dirty = false;
+        setStatus("Saved " + new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}));
+      })
+      .catch((e) => setStatus("Not saved: " + (e.message.includes("fetch") ? "editor stopped? run schematic-ocr edit again" : e.message), "err"))
+      .finally(() => { saving = false; });
+  }
+  $("saveBtn").onclick = save;
+  window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+})();
+</script>
+</body>
+</html>

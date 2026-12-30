@@ -133,7 +133,7 @@ the drawing tolerance of the cut outlines):
   the banner notch), the king and queen lane slot outlines.
 - Tropic Isle keylines: CL C / CR D 10 points, CL On purple, LL/LR sling, LC Gottlieb logo (frame,
   dividers, fold, tab). Lines: UL A / UR B panel outline and saucer ring, pop bumper rings,
-  UC outlanes (fan outline, slot rings, lamp rings), UC yellow arch borders, CC 50 points rings.
+  UC inlanes (fan outline, slot rings, lamp rings), UC yellow arch borders, CC 50 points rings.
 - Left filled: lines that run behind another piece or stop partway, so the art does not paint the
   whole line (card fan, UC pop bumper with 100 rollover, queen lane outline, saucer jokers); lines
   of uneven width (hand-lettering outlines, the figures' outlines); CR On green (its black line sits

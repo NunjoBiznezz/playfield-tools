@@ -55,6 +55,21 @@ jobs:
           schematic-ocr scan.pdf scan_ocr.pdf --dpi 200 2> err.txt
           cat err.txt
           grep -q "WARNING: using the Tesseract engine" err.txt
+          # the editor: start it, save a correction, check the PDF has it
+          schematic-ocr edit scan_ocr.pdf --no-browser --port 8765 &
+          sleep 3
+          python - <<'PY'
+          import json, urllib.request
+          d = json.load(urllib.request.urlopen("http://127.0.0.1:8765/data"))
+          d["pages"][0]["words"].append({"text": "HANDFIX", "r": 0, "box": [10, 10, 120, 40], "src": "user"})
+          req = urllib.request.Request("http://127.0.0.1:8765/save", json.dumps({"pages": d["pages"]}).encode(),
+                                       {"Content-Type": "application/json"})
+          assert json.load(urllib.request.urlopen(req))["ok"]
+          from pypdf import PdfReader
+          assert "HANDFIX" in PdfReader("scan_ocr.pdf").pages[0].extract_text(), "edit not saved"
+          print("editor round trip ok")
+          PY
+          kill %1
           python - <<'PY'
           from pypdf import PdfReader
           text = PdfReader("scan_ocr.pdf").pages[0].extract_text()

@@ -19,6 +19,16 @@ the folder.
       "placements": "playfield placements.csv",
       "controls": "playfield controls.csv",
       "underlay": "images/playfield aligned 150ppi.png",
+      "underlay_hidden": true,             photo layer in the built playfield starts hidden (eye off;
+                                           still linked). Default false
+      "wood_preview": "#c8955a",           built playfield: the whole board filled this colour under
+                                           everything ("wood (preview - no cut)"). Default none
+      "wood_preview_file": "playfield wood preview.svg",  built playfield: its paths (board
+                                           coordinates, e.g. stained wood) drawn on the wood colour.
+                                           Default none
+      "area_preview": "cream",             built playfield: the inside of every bordered piece's centre
+                                           line filled with this palette colour in the cream preview
+                                           layer (the area base coat, which has no layer). Default none
       "colour_order": ["yellow", "green", "teal", "blue", "red", "black"],
       "not_sources": {"<file pattern>": "why it is not a stencil source"},
       "cream_stencils": ["LC * girl.svg"],   pieces that get cream base / touch-up sheets
@@ -56,6 +66,10 @@ def load(folder=None):
         "placements": "playfield placements.csv",
         "controls": "playfield controls.csv",
         "underlay": "images/playfield aligned 150ppi.png",
+        "underlay_hidden": False,
+        "wood_preview": None,
+        "area_preview": None,
+        "wood_preview_file": None,
         "colour_order": ["yellow", "green", "teal", "blue", "red", "black"],
         "not_sources": {},
         "cream_stencils": [],

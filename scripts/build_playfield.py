@@ -29,11 +29,16 @@ placements.csv columns
 
 Output layers (bottom to top)
 -----------------------------
-  photo (underlay)        straightened photo, linked (images/playfield aligned 150ppi.png)
+  photo (underlay)        straightened photo, linked (images/playfield aligned 150ppi.png);
+                          hidden (eye off) when playfield.json has "underlay_hidden": true
+  wood (preview - no cut) the whole board in the wood colour, if playfield.json has "wood_preview",
+                          plus the paths of its "wood_preview_file" (e.g. stained wood), as drawn
   grid (reference)        board outline, 3x3 grid, artwork centre line (art_centre_x_in)
   background <colour>     the background file's colours (rays, rings), below all pieces
   cream (preview - no cut) the base coat where the pieces leave it showing, from
-                          "playfield cream preview.svg" (locked; for looking only)
+                          "playfield cream preview.svg" (locked; for looking only); with
+                          "area_preview": <palette colour>, also every bordered piece's
+                          centre-line area filled with that colour
   yellow, green, teal, blue, red, black   one layer per paint colour; each piece is a
                           group named after its file
   inserts (preview - no cut)  insert / rollover plastics, from the cream preview file
@@ -215,11 +220,21 @@ def main():
                                        "viewBox": "0 0 %s %s" % (fmt(W), fmt(H)), "version": "1.1"})
     ET.SubElement(svg, "{%s}title" % SVG).text = "%s playfield (assembled - do not cut)" % CFG["name"]
 
-    under = layer(svg, "photo", "photo (underlay)", style="opacity:0.6")
+    under = layer(svg, "photo", "photo (underlay)", style=("display:none;" if CFG.get("underlay_hidden") else "") + "opacity:0.6")
     under.set("{%s}insensitive" % SOD, "true")
     if os.path.exists(os.path.join(FOLDER, UNDERLAY)):
         ET.SubElement(under, "{%s}image" % SVG, {"x": "0", "y": "0", "width": fmt(W), "height": fmt(H),
                       "preserveAspectRatio": "none", "{%s}href" % XL: UNDERLAY})
+
+    if CFG.get("wood_preview"):
+        wood = layer(svg, "wood", "wood (preview - no cut)")
+        wood.set("{%s}insensitive" % SOD, "true")
+        path(wood, "M0,0H%sV%sH0Z" % (fmt(W), fmt(H)), "fill:%s;stroke:none" % CFG["wood_preview"], id="wood-board")
+        wf = CFG.get("wood_preview_file")
+        if wf and os.path.exists(os.path.join(FOLDER, wf)):
+            for k in ET.parse(os.path.join(FOLDER, wf)).getroot().iter("{%s}path" % SVG):
+                wood.append(copy_moved(k, 0, 0, 0, "wood-"))
+    area_fill = palette_hex(CFG["area_preview"]) if CFG.get("area_preview") else None
 
     grid = layer(svg, "grid", "grid (reference)")
     grid.set("{%s}insensitive" % SOD, "true")
@@ -263,6 +278,11 @@ def main():
             g = ET.SubElement(dest, "{%s}g" % SVG, {"id": pre + kind, "{%s}label" % INK: name})
             for lay in lays:
                 for k in lay: g.append(copy_moved(k, ox, oy, deg, pre))
+            if kind == "centerlines" and area_fill:
+                # the area base coat (no layer of its own): fill the centre-line shapes
+                a = ET.SubElement(cream, "{%s}g" % SVG, {"id": pre + "area", "{%s}label" % INK: name + " (area)"})
+                for k in g.iter("{%s}path" % SVG):
+                    path(a, k.get("d"), "fill:%s;fill-rule:evenodd;stroke:none" % area_fill)
         placed += 1
         print("  placed: %s" % name)
 
