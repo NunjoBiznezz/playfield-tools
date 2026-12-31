@@ -1,0 +1,50 @@
+# Schematic Editor
+
+Desktop editor for scanned pinball schematics. It opens a searchable
+PDF made by schematic-ocr, shows its labels, and lets you correct them.
+
+## Run it
+
+    python3 -m venv .venv
+    source .venv/bin/activate        # Windows: .venv\Scripts\activate
+    pip install -e ../ocr -e ".[dev]"
+    schematic-editor                 # or: schematic-editor some.pdf
+
+Install `../ocr` in the same command as shown: the editor uses its code to read
+and write the PDF, and it is not on PyPI.
+
+In PyCharm, open this folder, choose `.venv` as the interpreter, and run the
+module `schematic_editor`.
+
+Tests: `pytest`
+
+## What works
+
+- File > Open, Open Recent, drag and drop, and a PDF named on the command line
+- Several PDFs at once, in tabs; password-protected PDFs
+- Zoom (Cmd +/-, pinch, or Cmd + scroll), Fit Width, Fit Page, pan
+- Labels from PDFs made by schematic-ocr 1.2 or later: click one to see it in
+  Properties. Boxes are blue for checked, green for sure, amber for unsure and
+  red for doubtful. View > Show Labels hides them
+- Editing: change a label's text or its also-searchable words in Properties.
+  Enter or clicking away applies it. Undo and redo cover every change
+- Checking: N goes to the next unchecked label, C marks it checked
+- Save and Save As. Save refuses if the PDF changed since you opened it, and asks
+  first if it holds notes or bookmarks from other programs, which are not kept
+- Pages panel with thumbnails; panels can be moved, hidden and reset
+
+Greyed-out menu items and tools are placeholders for features not built yet.
+
+## Where things are
+
+| File | Holds |
+|---|---|
+| `app.py` | Start-up, command line, files opened from Finder |
+| `main_window.py` | Menus, toolbar, tabs, open and close |
+| `pdf_view.py` | The page canvas: drawing, zoom, pan |
+| `labels.py` | The labels in the PDF, and saving them |
+| `panels.py` | The panels around the canvas |
+
+The canvas uses PDF points (1/72 inch), measured from the top left of each
+page. Label, symbol and wire overlays should be children of a `PageItem`, so
+they share its coordinates and follow zoom without extra work.

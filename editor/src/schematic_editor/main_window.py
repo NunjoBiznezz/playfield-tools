@@ -1,0 +1,601 @@
+"""The main window: menus, toolbar, panels, tabs, and opening files."""
+
+import os
+from pathlib import Path
+
+from PySide6.QtCore import QBuffer, QSettings, QSize, Qt
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QUndoGroup
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QFileDialog,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QSpinBox,
+    QStackedWidget,
+    QTabWidget,
+)
+
+from . import __version__
+from .labels import LabelFile, SaveError
+from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
+from .pdf_view import PdfView
+
+MAX_RECENT = 10
+LAYOUT_VERSION = 1  # raise when docks or toolbars change
+
+LOAD_ERRORS = {
+    QPdfDocument.Error.InvalidFileFormat: "This is not a PDF, or it is damaged.",
+    QPdfDocument.Error.UnsupportedSecurityScheme: "Its encryption is not supported.",
+}
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, settings=None):
+        super().__init__()
+        self.settings = settings or QSettings()
+        self.setWindowTitle("Schematic Editor")
+        self.resize(1360, 860)
+        self.setAcceptDrops(True)
+
+        self.tabs = QTabWidget(tabsClosable=True, movable=True, documentMode=True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self._tab_changed)
+        welcome = QLabel("Open a schematic PDF with File > Open, or drop one here.")
+        welcome.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(welcome)
+        self.stack.addWidget(self.tabs)
+        self.setCentralWidget(self.stack)
+
+        self.undo_group = QUndoGroup(self)
+        self._view_actions = []  # enabled only while a PDF is open
+        self._label_actions = []  # enabled only while a PDF with labels is open
+        self._build_panels()
+        self._build_menus()
+        self._build_toolbar()
+        self._build_status_bar()
+
+        self._default_layout = self.saveState(LAYOUT_VERSION)
+        if geometry := self.settings.value("geometry"):
+            self.restoreGeometry(geometry)
+        if layout := self.settings.value("layout"):
+            self.restoreState(layout, LAYOUT_VERSION)
+        self._tab_changed()
+
+    # --- building the window ---------------------------------------------
+
+    def _build_panels(self):
+        area = Qt.DockWidgetArea
+        self.pages_panel = PagesPanel()
+        self.pages_panel.page_chosen.connect(lambda n: self.view and self.view.go_to_page(n))
+        self.output = OutputPanel()
+        self.properties = PropertiesPanel()
+        self.properties.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
+        self.docks = {}
+        for name, widget, side in (
+            ("Pages", self.pages_panel, area.LeftDockWidgetArea),
+            (
+                "Components",
+                Placeholder("Relays, coils, switches and units, each with every place it appears."),
+                area.LeftDockWidgetArea,
+            ),
+            (
+                "Sections",
+                Placeholder("Named areas of the schematic, such as WIRE COLOR CODE."),
+                area.LeftDockWidgetArea,
+            ),
+            ("Properties", self.properties, area.RightDockWidgetArea),
+            (
+                "Glossary",
+                Placeholder("Abbreviations and what they mean, such as RE. for RELAY."),
+                area.RightDockWidgetArea,
+            ),
+            ("Output", self.output, area.BottomDockWidgetArea),
+            (
+                "Word List",
+                Placeholder("Every label on the schematic, filterable, for spotting typos."),
+                area.BottomDockWidgetArea,
+            ),
+        ):
+            dock = QDockWidget(name, self)
+            dock.setObjectName(name)  # saveState needs it
+            dock.setWidget(widget)
+            self.addDockWidget(side, dock)
+            self.docks[name] = dock
+        for first, *others in (
+            ("Pages", "Components", "Sections"),
+            ("Properties", "Glossary"),
+            ("Output", "Word List"),
+        ):
+            for other in others:
+                self.tabifyDockWidget(self.docks[first], self.docks[other])
+            self.docks[first].raise_()
+        self.setCorner(Qt.Corner.BottomLeftCorner, area.LeftDockWidgetArea)
+        self.setCorner(Qt.Corner.BottomRightCorner, area.RightDockWidgetArea)
+        self.resizeDocks(
+            [self.docks["Pages"], self.docks["Properties"]], [230, 250], Qt.Orientation.Horizontal
+        )
+        self.resizeDocks([self.docks["Output"]], [120], Qt.Orientation.Vertical)
+
+    def _action(self, menu, text, slot=None, keys=None, needs_view=False, needs_labels=False):
+        """Add a menu item. With no slot it is a greyed-out placeholder."""
+        action = QAction(text, self)
+        if keys:
+            action.setShortcut(QKeySequence(keys))
+        if slot:
+            action.triggered.connect(lambda _checked=False: slot())
+        else:
+            action.setEnabled(False)
+        if needs_view:
+            self._view_actions.append(action)
+        if needs_labels:
+            self._label_actions.append(action)
+        menu.addAction(action)
+        return action
+
+    def _build_menus(self):
+        add, std, bar = self._action, QKeySequence.StandardKey, self.menuBar()
+
+        file = bar.addMenu("&File")
+        self.open_action = add(file, "&Open...", self.open_dialog, std.Open)
+        self.recent_menu = file.addMenu("Open &Recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        self._fill_recent()
+        file.addSeparator()
+        self.save_action = add(file, "&Save", self.save, std.Save, needs_labels=True)
+        self.save_as_action = add(file, "Save &As...", self.save_as, std.SaveAs, needs_labels=True)
+        export = file.addMenu("&Export")
+        add(export, "Labels and Components (CSV)...")
+        add(export, "Modern Schematic (SVG)...")
+        file.addSeparator()
+        add(file, "&Close", self.close_tab, std.Close, needs_view=True)
+        # Quit has no standard key on Windows.
+        quit_action = add(file, "&Quit", self.close, "Ctrl+Q")
+        quit_action.setMenuRole(QAction.MenuRole.QuitRole)
+
+        edit = bar.addMenu("&Edit")
+        self.undo_action = add(edit, "&Undo", self._undo, std.Undo)
+        self.redo_action = add(edit, "&Redo", self._redo, std.Redo)
+        group = self.undo_group
+        group.canUndoChanged.connect(self.undo_action.setEnabled)
+        group.canRedoChanged.connect(self.redo_action.setEnabled)
+        group.undoTextChanged.connect(lambda t: self.undo_action.setText(f"&Undo {t}".strip()))
+        group.redoTextChanged.connect(lambda t: self.redo_action.setText(f"&Redo {t}".strip()))
+        self.undo_action.setEnabled(False)
+        self.redo_action.setEnabled(False)
+        edit.addSeparator()
+        add(edit, "Cu&t", keys=std.Cut)
+        add(edit, "&Copy", keys=std.Copy)
+        add(edit, "&Paste", keys=std.Paste)
+        add(edit, "&Delete")
+        edit.addSeparator()
+        add(edit, "&Find...", keys=std.Find)
+        add(edit, "Find and &Replace...")
+
+        view = bar.addMenu("&View")
+        self.zoom_in = add(
+            view, "Zoom &In", lambda: self.view.zoom_step(1.25), std.ZoomIn, True
+        )
+        self.zoom_in.setShortcuts([QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")])
+        self.zoom_out = add(
+            view, "Zoom &Out", lambda: self.view.zoom_step(0.8), "Ctrl+-", True
+        )
+        add(view, "&Actual Size", lambda: self.view.zoom_step(1 / self.view.zoom), "Ctrl+1", True)
+        self.fit_page = add(view, "Fit &Page", lambda: self.view.set_fit("page"), "Ctrl+0", True)
+        self.fit_width = add(view, "Fit &Width", lambda: self.view.set_fit("width"), "Ctrl+2", True)
+        view.addSeparator()
+        add(view, "P&revious Page", lambda: self._turn_page(-1), "Alt+Up", True)
+        add(view, "&Next Page", lambda: self._turn_page(1), "Alt+Down", True)
+        view.addSeparator()
+        self.show_labels = add(view, "Show &Labels", self._labels_toggled, "Ctrl+L")
+        self.show_labels.setCheckable(True)
+        self.show_labels.setChecked(True)
+        panels = view.addMenu("Pa&nels")
+        for dock in self.docks.values():
+            panels.addAction(dock.toggleViewAction())
+        add(view, "Reset &Layout", self.reset_layout)
+
+        schematic = bar.addMenu("&Schematic")
+        add(schematic, "Make Scan &Searchable (OCR)...")
+        self.next_action = add(
+            schematic, "&Next Label to Check", self._next_to_check, "N", needs_labels=True
+        )
+        self.check_action = add(
+            schematic, "&Mark Checked", self._mark_checked, "C", needs_labels=True
+        )
+        schematic.addSeparator()
+        add(schematic, "New &Component...")
+        add(schematic, "S&uggest Components")
+        add(schematic, "&Apply Glossary")
+        schematic.addSeparator()
+        add(schematic, "Check &Wiring")
+        add(schematic, "Si&mulate")
+
+        tools = bar.addMenu("&Tools")
+        self.tool_group = QActionGroup(self)
+        self.tool_actions = {}
+        for name, keys in (
+            ("Select", "V"),
+            ("Pan", "H"),
+            ("Label", "L"),
+            ("Symbol", "S"),
+            ("Wire", "W"),
+            ("Section", "E"),
+        ):
+            built = name in ("Select", "Pan")
+            action = add(tools, name, self._tool_changed if built else None, keys)
+            action.setCheckable(True)
+            self.tool_group.addAction(action)
+            self.tool_actions[name] = action
+        self.tool_actions["Pan"].setChecked(True)
+
+        help_menu = bar.addMenu("&Help")
+        about = add(help_menu, "&About Schematic Editor", self.about)
+        about.setMenuRole(QAction.MenuRole.AboutRole)
+
+    def _build_toolbar(self):
+        bar = self.addToolBar("Main")
+        bar.setObjectName("Main")
+        bar.setIconSize(QSize(16, 16))
+        bar.addActions([self.open_action, self.save_action])
+        bar.addSeparator()
+        bar.addActions(list(self.tool_actions.values()))
+        bar.addSeparator()
+        bar.addActions([self.next_action, self.check_action])
+        bar.addSeparator()
+        bar.addActions([self.zoom_out, self.zoom_in, self.fit_page, self.fit_width])
+        bar.addSeparator()
+        bar.addWidget(QLabel(" Page "))
+        self.page_box = QSpinBox(minimum=1, keyboardTracking=False)
+        self.page_box.valueChanged.connect(lambda n: self.view and self.view.go_to_page(n - 1))
+        bar.addWidget(self.page_box)
+        self.page_total = QLabel()
+        bar.addWidget(self.page_total)
+
+    def _build_status_bar(self):
+        self.position_label, self.zoom_label = QLabel(), QLabel()
+        self.statusBar().addPermanentWidget(self.position_label)
+        self.statusBar().addPermanentWidget(self.zoom_label)
+
+    # --- opening and closing ---------------------------------------------
+
+    @property
+    def view(self) -> PdfView | None:
+        return self.tabs.currentWidget()
+
+    def open_dialog(self):
+        folder = self.settings.value("folder", str(Path.home()))
+        paths, _ = QFileDialog.getOpenFileNames(self, "Open Schematic", folder, "PDF files (*.pdf)")
+        for path in paths:
+            self.open_path(path)
+
+    def open_path(self, path):
+        """Open a PDF in a new tab, or show its tab if it is already open."""
+        path = os.path.realpath(os.path.expanduser(path))
+        for index in range(self.tabs.count()):
+            if self.tabs.widget(index).path == path:
+                self.tabs.setCurrentIndex(index)
+                return True
+
+        document = QPdfDocument(self)
+        try:
+            content = Path(path).read_bytes()
+        except OSError as problem:
+            document.deleteLater()
+            return self._not_opened(path, f"The file could not be read ({problem.strerror}).")
+        # Shown from memory, so the file itself is free to be replaced by a save.
+        buffer = QBuffer(document)
+        buffer.setData(content)
+        buffer.open(QBuffer.OpenModeFlag.ReadOnly)
+        document.load(buffer)
+        error = document.error()
+        while error == QPdfDocument.Error.IncorrectPassword:
+            password, ok = QInputDialog.getText(
+                self,
+                "Password Needed",
+                f"Password for {os.path.basename(path)}:",
+                QLineEdit.EchoMode.Password,
+            )
+            if not ok:
+                document.deleteLater()
+                return False
+            document.setPassword(password)
+            buffer.seek(0)
+            document.load(buffer)
+            error = document.error()
+        if error != QPdfDocument.Error.None_ or document.pageCount() == 0:
+            document.deleteLater()
+            return self._not_opened(path, LOAD_ERRORS.get(error, "The file could not be read."))
+
+        view = PdfView(document, path)
+        view.selection_changed.connect(self._show_selection)
+        view.labels_changed.connect(self._labels_changed)
+        view.undo_stack.cleanChanged.connect(lambda _clean: self._show_names())
+        self.undo_group.addStack(view.undo_stack)
+        view.zoom_changed.connect(self._show_zoom)
+        view.page_changed.connect(self._show_page)
+        view.cursor_moved.connect(self._show_position)
+        self._load_labels(view)
+        self.tabs.setCurrentIndex(self.tabs.addTab(view, ""))
+        self._show_names()
+        self._tool_changed()
+        self._remember(path)
+        size = document.pagePointSize(0) / 72
+        self.log(
+            f"Opened {path}: {document.pageCount()} page(s), "
+            f"first is {size.width():.1f} x {size.height():.1f} in"
+        )
+        if view.label_file:
+            labels = [label for page in view.label_file.pages for label in page]
+            unchecked = sum(not label.checked for label in labels)
+            self.log(f"{len(labels)} labels, {unchecked} not checked yet")
+        return True
+
+    def _not_opened(self, path, reason):
+        self.log(f"Could not open {path}: {reason}")
+        self.show_error(f"Could not open {os.path.basename(path)}", reason)
+        return False
+
+    def _remember(self, path):
+        self.settings.setValue("folder", os.path.dirname(path))
+        self._set_recent([path, *(p for p in self._recent() if p != path)])
+
+    def _load_labels(self, view):
+        """Show the PDF's labels. A problem with them doesn't stop it opening."""
+        try:
+            view.set_label_file(LabelFile(view.path))
+        except ValueError as error:
+            self.log(f"Labels not shown: {error}")
+            return
+        view.show_labels(self.show_labels.isChecked())
+
+    def close_tab(self, index=None):
+        index = self.tabs.currentIndex() if index is None else index
+        view = self.tabs.widget(index)
+        if not view or not self._ok_to_close(view):
+            return False
+        self.tabs.removeTab(index)
+        self.undo_group.removeStack(view.undo_stack)
+        view.deleteLater()
+        return True
+
+    def _ok_to_close(self, view):
+        """Offer to save unsaved edits. False if the person cancels or saving fails."""
+        self.properties.commit()
+        if view.undo_stack.isClean():
+            return True
+        self.tabs.setCurrentWidget(view)
+        answer = self.ask_unsaved(os.path.basename(view.path))
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def ask_unsaved(self, name):
+        button = QMessageBox.StandardButton
+        return QMessageBox.question(
+            self,
+            "Unsaved Changes",
+            f"Save your changes to {name}?",
+            button.Save | button.Discard | button.Cancel,
+            button.Save,
+        )
+
+    # --- saving ----------------------------------------------------------
+
+    def save(self):
+        self.properties.commit()
+        if self.view.undo_stack.isClean():
+            return True
+        return self._save_to(self.view.path)
+
+    def save_as(self):
+        self.properties.commit()
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Schematic As", self.view.path, "PDF files (*.pdf)"
+        )
+        return bool(path) and self._save_to(os.path.realpath(path))
+
+    def _save_to(self, path):
+        view = self.view
+        name = os.path.basename(path)
+        others = (self.tabs.widget(index) for index in range(self.tabs.count()))
+        if any(other is not view and other.path == path for other in others):
+            self.show_error(f"Could not save {name}", "It is open in another tab. Close that first.")
+            return False
+        try:
+            if not view.label_file.changed_on_disk():
+                additions = view.label_file.additions()
+                if additions and not self.ask_lose(name, additions):
+                    return False
+            view.label_file.save(path)
+        except SaveError as error:
+            self.log(f"Could not save {path}: {error}")
+            self.show_error(f"Could not save {name}", str(error))
+            return False
+        view.path = path
+        view.undo_stack.setClean()
+        self._show_names()
+        self._remember(path)
+        self.log(f"Saved {path}")
+        self.statusBar().showMessage(f"Saved {name}", 4000)
+        return True
+
+    def ask_lose(self, name, additions):
+        button = QMessageBox.StandardButton
+        answer = QMessageBox.warning(
+            self,
+            "Save Schematic",
+            f"This PDF also has {' and '.join(additions)}, added by another program. "
+            f"They will not be in {name} after saving. Save anyway?",
+            button.Save | button.Cancel,
+            button.Cancel,
+        )
+        return answer == button.Save
+
+    def show_error(self, title, text):
+        QMessageBox.warning(self, title, f"{title}.\n\n{text}")
+
+    def log(self, text):
+        self.output.appendPlainText(text)
+
+    # --- recent files ----------------------------------------------------
+
+    def _recent(self):
+        value = self.settings.value("recent") or []
+        # Some platforms hand a one-item list back as a plain string.
+        return [value] if isinstance(value, str) else list(value)
+
+    def _set_recent(self, paths):
+        self.settings.setValue("recent", paths[:MAX_RECENT])
+        self._fill_recent()
+
+    def _fill_recent(self):
+        self.recent_menu.clear()
+        paths = self._recent()
+        for path in paths:
+            action = self._action(
+                self.recent_menu,
+                os.path.basename(path).replace("&", "&&"),
+                lambda path=path: self.open_path(path),
+            )
+            action.setParent(self.recent_menu)  # so clear() deletes it
+            action.setToolTip(path)
+        self.recent_menu.setToolTipsVisible(True)
+        self.recent_menu.addSeparator()
+        clear = self._action(self.recent_menu, "Clear List", lambda: self._set_recent([]))
+        clear.setParent(self.recent_menu)
+        clear.setEnabled(bool(paths))
+
+    # --- keeping the window in step with the current tab -----------------
+
+    def _tab_changed(self, _index=None):
+        view = self.view
+        self.stack.setCurrentIndex(1 if view else 0)
+        for action in self._view_actions:
+            action.setEnabled(view is not None)
+        for action in self._label_actions:
+            action.setEnabled(view is not None and view.label_file is not None)
+        self.undo_group.setActiveStack(view.undo_stack if view else None)
+        self.page_box.setEnabled(view is not None)
+        self.pages_panel.show_view(view)
+        self.position_label.clear()
+        self.properties.show_view(view)
+        self._show_names()
+        if view:
+            self.page_box.blockSignals(True)  # setMaximum can change the value
+            self.page_box.setMaximum(len(view.pages))
+            self.page_box.blockSignals(False)
+            self.page_total.setText(f" of {len(view.pages)} ")
+            self._show_page(view.page)
+            self._show_zoom(view.zoom)
+        else:
+            self.page_total.clear()
+            self.zoom_label.clear()
+
+    def _show_page(self, number):
+        if self.sender() in (None, self.view, self.tabs):
+            self.page_box.blockSignals(True)
+            self.page_box.setValue(number + 1)
+            self.page_box.blockSignals(False)
+            self.pages_panel.setCurrentRow(number)
+
+    def _show_names(self):
+        """Tab and window titles, with a mark on anything unsaved."""
+        for index in range(self.tabs.count()):
+            view = self.tabs.widget(index)
+            name = os.path.basename(view.path).replace("&", "&&")
+            self.tabs.setTabText(index, name if view.undo_stack.isClean() else f"* {name}")
+            self.tabs.setTabToolTip(index, view.path)
+        view = self.view
+        self.setWindowFilePath(view.path if view else "")
+        name = f"{os.path.basename(view.path)}[*] - " if view else ""
+        self.setWindowTitle(f"{name}Schematic Editor")
+        self.setWindowModified(bool(view) and not view.undo_stack.isClean())
+
+    def _show_selection(self):
+        if self.sender() is self.view:
+            self.properties.show_view(self.view)
+
+    def _labels_changed(self):
+        self.properties.refresh()
+
+    def _undo(self):
+        self.properties.commit()  # so half-typed text is what gets undone
+        self.undo_group.undo()
+
+    def _redo(self):
+        self.properties.commit()
+        self.undo_group.redo()
+
+    def _mark_checked(self):
+        self.properties.commit()
+        self.view.mark_checked()
+
+    def _next_to_check(self):
+        self.properties.commit()
+        if not self.show_labels.isChecked():
+            self.show_labels.trigger()
+        if not self.view.next_to_check():
+            self.statusBar().showMessage("Every label has been checked", 4000)
+
+    def _labels_toggled(self):
+        for index in range(self.tabs.count()):
+            self.tabs.widget(index).show_labels(self.show_labels.isChecked())
+
+    def _show_zoom(self, zoom):
+        self.zoom_label.setText(f"{zoom:.0%}")
+
+    def _show_position(self, page, point):
+        self.position_label.setText(
+            f"Page {page + 1}   {point.x() / 72:.2f} x {point.y() / 72:.2f} in"
+        )
+
+    def _turn_page(self, step):
+        self.view.go_to_page(self.view.page + step)
+
+    def _tool_changed(self):
+        pan = self.tool_actions["Pan"].isChecked()
+        for index in range(self.tabs.count()):
+            self.tabs.widget(index).set_pan(pan)
+
+    def reset_layout(self):
+        self.restoreState(self._default_layout, LAYOUT_VERSION)
+
+    def about(self):
+        QMessageBox.about(
+            self,
+            "About Schematic Editor",
+            f"Schematic Editor {__version__}\n\nFor scanned pinball schematics.",
+        )
+
+    # --- window events ---------------------------------------------------
+
+    @staticmethod
+    def _dropped_pdfs(event):
+        paths = [url.toLocalFile() for url in event.mimeData().urls()]
+        return [path for path in paths if path.lower().endswith(".pdf")]
+
+    def dragEnterEvent(self, event):
+        if self._dropped_pdfs(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for path in self._dropped_pdfs(event):
+            self.open_path(path)
+        event.acceptProposedAction()
+
+    def closeEvent(self, event):
+        for view in [self.tabs.widget(index) for index in range(self.tabs.count())]:
+            if not self._ok_to_close(view):
+                event.ignore()
+                return
+        for index in range(self.tabs.count()):
+            # An undo stack signals once more as it is destroyed, after the tabs are gone.
+            self.tabs.widget(index).undo_stack.blockSignals(True)
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("layout", self.saveState(LAYOUT_VERSION))
+        super().closeEvent(event)
