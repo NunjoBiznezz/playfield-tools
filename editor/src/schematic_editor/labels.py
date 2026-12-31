@@ -5,12 +5,14 @@ describes the format), so both editors build the PDF in exactly the same way.
 """
 
 import hashlib
+import math
 import os
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import pikepdf
-from schematic_ocr.pdfdata import DATA_NAME, read_pdf, write_pdf
+from schematic_ocr.pdfdata import DATA_NAME, frame_size, read_pdf, write_pdf
 
 MAX_TEXT = 200  # the browser editor trims to these when it saves
 MAX_ALSO = 10
@@ -78,9 +80,8 @@ class LabelFile:
             self._digest = _digest(self.path)
             data, self._jpegs = read_pdf(self.path)
             self._dpi = data["dpi"]
-            scale = 72 / self._dpi
             self._sizes = [(page["width"], page["height"]) for page in data["pages"]]
-            self.pages = [[Label(word, scale) for word in page["words"]] for page in data["pages"]]
+            self.pages = [[self._label(word) for word in page["words"]] for page in data["pages"]]
             self._meta = {k: v for k, v in data.items() if k not in ("pages", "dpi")}
         except pikepdf.PasswordError as error:
             raise ValueError("Labels in password-protected PDFs are not supported.") from error
@@ -88,6 +89,59 @@ class LabelFile:
             pikepdf.PdfError, OSError, AttributeError, KeyError, TypeError, ZeroDivisionError,
         ) as error:
             raise ValueError(f"The label data could not be read ({error!r}).") from error
+
+    def new_label(self, page, box, text):
+        """A label for `box`, in points on page number `page`. Doesn't add it."""
+        width, height = self._sizes[page]
+        per_point = self._dpi / 72
+        x0, y0, x1, y1 = (round(value * per_point) for value in box)
+        x0, x1 = max(0, x0), min(width, x1)
+        y0, y1 = max(0, y0), min(height, y1)
+        rotation = 0
+        if y1 - y0 > 1.5 * (x1 - x0):
+            # Sideways: assume it reads the way most sideways labels here do.
+            turned = Counter(label.word.get("r") for label in self.pages[page])
+            rotation = 90 if turned[90] > turned[270] else 270
+        return self._label(
+            {"text": text, "conf": 100, "r": rotation, "box": [x0, y0, x1, y1],
+             "src": "user", "ok": True}
+        )
+
+    def joined_label(self, labels):
+        """One label holding the phrase the labels make, in reading order. Doesn't add it.
+
+        Orders the words as joinSelected in the browser editor does.
+        """
+        words = [label.word for label in labels]
+        counts = Counter(word["r"] for word in words)
+        rotation = min(counts, key=lambda r: (-counts[r], r))
+        height = _middle(frame_size(word)[1] for word in words)
+
+        def reading_order(word):
+            x0, y0, x1, y1 = word["box"]
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            along, across = {0: (x, y), 180: (-x, -y), 90: (y, -x), 270: (-y, x)}[rotation]
+            return math.floor(across / (height * 0.7) + 0.5), along
+
+        words.sort(key=reading_order)
+        boxes = list(zip(*(word["box"] for word in words)))
+        joined = {
+            "text": " ".join(word["text"] for word in words),
+            "conf": min(word.get("conf", 100) for word in words),
+            "r": rotation,
+            "box": [min(boxes[0]), min(boxes[1]), max(boxes[2]), max(boxes[3])],
+            "src": "user",
+            "ok": True,
+            # A label that is itself two lines tall knows its own letter height.
+            "h": round(_middle(word.get("h") or frame_size(word)[1] for word in words)),
+        }
+        also = list(dict.fromkeys(term for word in words for term in word.get("also", [])))
+        if also:
+            joined["also"] = also[:MAX_ALSO]
+        return self._label(joined)
+
+    def _label(self, word):
+        return Label(word, 72 / self._dpi)
 
     def changed_on_disk(self):
         try:
@@ -147,6 +201,11 @@ class LabelFile:
         except Exception as error:  # whatever went wrong, it wasn't saved: say so
             raise SaveError(f"The file could not be written ({error}).") from error
         self.path, self._digest = target, digest
+
+
+def _middle(values):
+    values = sorted(values)
+    return values[len(values) // 2]
 
 
 def _digest(path):

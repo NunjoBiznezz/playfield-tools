@@ -171,7 +171,10 @@ class MainWindow(QMainWindow):
         add(edit, "Cu&t", keys=std.Cut)
         add(edit, "&Copy", keys=std.Copy)
         add(edit, "&Paste", keys=std.Paste)
-        add(edit, "&Delete")
+        self.delete_action = add(edit, "&Delete", self._delete)
+        # The Mac's delete key is Backspace; a full keyboard has both.
+        self.delete_action.setShortcuts([QKeySequence("Backspace"), QKeySequence("Del")])
+        self.join_action = add(edit, "&Join Labels", self._join, "J")
         edit.addSeparator()
         add(edit, "&Find...", keys=std.Find)
         add(edit, "Find and &Replace...")
@@ -226,7 +229,7 @@ class MainWindow(QMainWindow):
             ("Wire", "W"),
             ("Section", "E"),
         ):
-            built = name in ("Select", "Pan")
+            built = name in ("Select", "Pan", "Label")
             action = add(tools, name, self._tool_changed if built else None, keys)
             action.setCheckable(True)
             self.tool_group.addAction(action)
@@ -365,7 +368,7 @@ class MainWindow(QMainWindow):
 
     def _ok_to_close(self, view):
         """Offer to save unsaved edits. False if the person cancels or saving fails."""
-        self.properties.commit()
+        self._commit()
         if view.undo_stack.isClean():
             return True
         self.tabs.setCurrentWidget(view)
@@ -387,13 +390,13 @@ class MainWindow(QMainWindow):
     # --- saving ----------------------------------------------------------
 
     def save(self):
-        self.properties.commit()
+        self._commit()
         if self.view.undo_stack.isClean():
             return True
         return self._save_to(self.view.path)
 
     def save_as(self):
-        self.properties.commit()
+        self._commit()
         path, _ = QFileDialog.getSaveFileName(
             self, "Save Schematic As", self.view.path, "PDF files (*.pdf)"
         )
@@ -479,6 +482,10 @@ class MainWindow(QMainWindow):
             action.setEnabled(view is not None)
         for action in self._label_actions:
             action.setEnabled(view is not None and view.label_file is not None)
+        self.tool_actions["Label"].setEnabled(view is not None and view.label_file is not None)
+        if self.tool_actions["Label"].isChecked() and not self.tool_actions["Label"].isEnabled():
+            self.tool_actions["Pan"].trigger()
+        self._selection_actions()
         self.undo_group.setActiveStack(view.undo_stack if view else None)
         self.page_box.setEnabled(view is not None)
         self.pages_panel.show_view(view)
@@ -519,24 +526,48 @@ class MainWindow(QMainWindow):
     def _show_selection(self):
         if self.sender() is self.view:
             self.properties.show_view(self.view)
+            self._selection_actions()
+
+    def _selection_actions(self):
+        chosen = len(self.view.selected_items()) if self.view else 0
+        self.delete_action.setEnabled(chosen > 0)
+        self.join_action.setEnabled(chosen > 1)
+
+    def _delete(self):
+        self._commit()
+        self.view.delete_selected()
+
+    def _join(self):
+        self._commit()
+        problem = self.view.join_problem()
+        if problem:
+            self.statusBar().showMessage(problem, 6000)
+        else:
+            self.view.join_selected()
 
     def _labels_changed(self):
         self.properties.refresh()
 
+    def _commit(self):
+        """Apply anything typed but not yet entered."""
+        if self.view:
+            self.view.finish_typing()
+        self.properties.commit()
+
     def _undo(self):
-        self.properties.commit()  # so half-typed text is what gets undone
+        self._commit()  # so half-typed text is what gets undone
         self.undo_group.undo()
 
     def _redo(self):
-        self.properties.commit()
+        self._commit()
         self.undo_group.redo()
 
     def _mark_checked(self):
-        self.properties.commit()
+        self._commit()
         self.view.mark_checked()
 
     def _next_to_check(self):
-        self.properties.commit()
+        self._commit()
         if not self.show_labels.isChecked():
             self.show_labels.trigger()
         if not self.view.next_to_check():
@@ -558,9 +589,11 @@ class MainWindow(QMainWindow):
         self.view.go_to_page(self.view.page + step)
 
     def _tool_changed(self):
-        pan = self.tool_actions["Pan"].isChecked()
+        tool = self.tool_group.checkedAction().text()
+        if tool == "Label" and not self.show_labels.isChecked():
+            self.show_labels.trigger()
         for index in range(self.tabs.count()):
-            self.tabs.widget(index).set_pan(pan)
+            self.tabs.widget(index).set_tool(tool)
 
     def reset_layout(self):
         self.restoreState(self._default_layout, LAYOUT_VERSION)

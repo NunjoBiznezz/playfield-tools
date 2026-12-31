@@ -28,6 +28,10 @@ Tests: `pytest`
   red for doubtful. View > Show Labels hides them
 - Editing: change a label's text or its also-searchable words in Properties.
   Enter or clicking away applies it. Undo and redo cover every change
+- Adding: with the Label tool (L), drag a box round text OCR missed, type it, and press Enter
+- Deleting and joining: Delete removes the selected labels; J joins them into one
+  phrase, in reading order. Select several with Shift-click, or with the Select
+  tool (V) drag round them
 - Checking: N goes to the next unchecked label, C marks it checked
 - Save and Save As. Save refuses if the PDF changed since you opened it, and asks
   first if it holds notes or bookmarks from other programs, which are not kept

@@ -137,7 +137,11 @@ class PropertiesPanel(QWidget):
             state = "Checked" if label.checked else f"Not checked ({label.state})"
             self.summary.setText(f"{state}. Read with {label.confidence}% confidence.")
         else:
-            self.summary.setText(f"{len(items)} labels selected" if items else "Nothing selected")
+            self.summary.setText(
+                f"{len(items)} labels selected. J joins them into one phrase."
+                if items
+                else "Nothing selected"
+            )
 
     def commit(self):
         """Apply what has been typed, if it differs from the label."""
@@ -150,7 +154,7 @@ class PropertiesPanel(QWidget):
             return
         text = typed[0].strip()
         if not text:
-            self.message.emit("A label needs some text, so the old text was kept")
+            self.message.emit("A label needs some text, so the old text was kept. Use Edit > Delete to remove it")
             self.refresh()
             return
         # Commas separate too, as in the browser editor.
