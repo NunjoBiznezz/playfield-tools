@@ -3,6 +3,8 @@
   <component name="ProjectModuleManager">
     <modules>
       <module fileurl="file://$PROJECT_DIR$/.idea/playfield-tools.iml" filepath="$PROJECT_DIR$/.idea/playfield-tools.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/schematic-editor.iml" filepath="$PROJECT_DIR$/.idea/schematic-editor.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/schematic-ocr.iml" filepath="$PROJECT_DIR$/.idea/schematic-ocr.iml" />
     </modules>
   </component>
 </project>
