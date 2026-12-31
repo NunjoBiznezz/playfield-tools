@@ -9,12 +9,21 @@ zoom without holding a giant bitmap in memory.
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QUndoCommand, QUndoStack
 from PySide6.QtPdf import QPdfDocument, QPdfDocumentRenderOptions
-from PySide6.QtWidgets import QApplication, QGraphicsItem, QGraphicsScene, QGraphicsView
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsItem,
+    QGraphicsRectItem,
+    QGraphicsScene,
+    QGraphicsView,
+)
+
+from .labels import MAX_TEXT
 
 PAGE_GAP = 18  # points between pages
 BASE_PIXELS = 2000  # long edge of the whole-page image
 MIN_ZOOM, MAX_ZOOM = 0.02, 32.0
 SETTLE_MS = 80
+SMALLEST_BOX = 1.5  # points; anything less is a slip of the mouse
 READING_ZOOM = 1.3  # used when jumping to a label from a zoomed-out view
 
 # The schematic-ocr browser editor's colours.
@@ -154,12 +163,34 @@ class ChangeLabels(QUndoCommand):
             self.view.select_items([item for item, _word in changes])
 
 
+class ReplaceLabels(QUndoCommand):
+    """Take some labels off the page and put others on: add, delete and join."""
+
+    def __init__(self, view, text, old=(), new=(), at=None):
+        super().__init__(text)
+        self.view = view
+        self.old, self.new = list(old), list(new)
+        self.before = list(view.label_items)
+        kept = [item for item in self.before if item not in self.old]
+        at = len(kept) if at is None else at
+        self.after = kept[:at] + self.new + kept[at:]
+
+    def redo(self):
+        self.view.put_items(self.after)
+        self.view.select_items(self.new)
+
+    def undo(self):
+        self.view.put_items(self.before)
+        self.view.select_items(self.old)
+
+
 class PdfView(QGraphicsView):
     zoom_changed = Signal(float)
     page_changed = Signal(int)
     cursor_moved = Signal(int, QPointF)  # page number, position in points
     selection_changed = Signal()
     labels_changed = Signal()
+    box_drawn = Signal(int, tuple)  # page number, x0 y0 x1 y1 in points
 
     def __init__(self, document: QPdfDocument, path, parent=None):
         super().__init__(parent)
@@ -175,7 +206,12 @@ class PdfView(QGraphicsView):
         self._page = 0
         self._zoom = 1.0
         self._press = None
-        self.label_items = []
+        self._tool = "Select"
+        self._draft = None  # the box being drawn with the Label tool
+        self._draft_start = None
+        self._labels_shown = True
+        self._resume = 0  # where next_to_check goes on from after a delete
+        self.label_items = []  # in the order they are saved
 
         self.setScene(QGraphicsScene(self))
         self.scene().selectionChanged.connect(self._selection_changed)
@@ -263,11 +299,20 @@ class PdfView(QGraphicsView):
             self._page = number
             self.page_changed.emit(number)
 
-    def set_pan(self, on):
+    def set_tool(self, name):
+        """Pan, Select or Label."""
+        self._end_draft()
+        self._tool = name
         mode = QGraphicsView.DragMode
-        self.setDragMode(mode.ScrollHandDrag if on else mode.NoDrag)
-        # While panning, a drag that starts on a label must still pan.
-        self.setInteractive(not on)
+        modes = {"Pan": mode.ScrollHandDrag, "Select": mode.RubberBandDrag, "Label": mode.NoDrag}
+        self.setDragMode(modes[name])
+        self.setRubberBandSelectionMode(Qt.ItemSelectionMode.ContainsItemShape)
+        # In the other tools, a drag that starts on a label must not act on the label.
+        self.setInteractive(name == "Select")
+        if name == "Label":
+            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        elif name == "Select":
+            self.viewport().unsetCursor()
 
     # --- labels ---------------------------------------------------------
 
@@ -276,7 +321,51 @@ class PdfView(QGraphicsView):
         for item, labels in zip(self.pages, label_file.pages):
             self.label_items += [LabelItem(label, item) for label in labels]
 
+    def put_items(self, items):
+        """Make `items` the labels on show and the ones that will be saved."""
+        for item in self.label_items:
+            if item not in items:
+                item.setVisible(False)  # kept in the scene for undo; also deselects it
+        self.label_items = list(items)
+        for item in items:
+            item.setVisible(self._labels_shown)
+        for page, item in enumerate(self.pages):
+            self.label_file.pages[page] = [i.label for i in items if i.parentItem() is item]
+        self.labels_changed.emit()
+
+    def add_label(self, page, box, text):
+        label = self.label_file.new_label(page, box, text)
+        item = LabelItem(label, self.pages[page])
+        self.undo_stack.push(ReplaceLabels(self, "Add Label", new=[item]))
+
+    def delete_selected(self):
+        items = self.selected_items()
+        if items:
+            resume = min(self.label_items.index(item) for item in items)
+            text = "Delete Label" if len(items) == 1 else "Delete Labels"
+            self.undo_stack.push(ReplaceLabels(self, text, old=items))
+            self._resume = resume
+
+    def join_problem(self):
+        """Why the selected labels can't be joined, or None if they can."""
+        items = self.selected_items()
+        if len(items) < 2:
+            return "Select two or more labels to join"
+        if len({item.parentItem().number for item in items}) > 1:
+            return "Labels on different pages can't be joined"
+        if len(" ".join(item.label.text for item in items)) > MAX_TEXT:
+            return f"That would be longer than {MAX_TEXT} characters"
+        return None
+
+    def join_selected(self):
+        items = self.selected_items()
+        label = self.label_file.joined_label([item.label for item in items])
+        joined = LabelItem(label, items[0].parentItem())
+        at = min(self.label_items.index(item) for item in items)
+        self.undo_stack.push(ReplaceLabels(self, "Join Labels", old=items, new=[joined], at=at))
+
     def show_labels(self, on):
+        self._labels_shown = on
         for item in self.label_items:
             item.setVisible(on)
 
@@ -295,6 +384,8 @@ class PdfView(QGraphicsView):
                 self.centerOn(items[0])
 
     def _selection_changed(self):
+        if self.selected_items():
+            self._resume = 0
         self.selection_changed.emit()
 
     def edit_label(self, item, text, also):
@@ -309,7 +400,7 @@ class PdfView(QGraphicsView):
     def next_to_check(self):
         """Go to the next unchecked label after the selected one. False if none is left."""
         selected = self.selected_items()
-        start = self.label_items.index(selected[0]) + 1 if selected else 0
+        start = self.label_items.index(selected[0]) + 1 if selected else self._resume
         for item in self.label_items[start:] + self.label_items[:start]:
             if not item.label.checked:
                 if self.zoom < READING_ZOOM / 2:
@@ -319,12 +410,50 @@ class PdfView(QGraphicsView):
                 return True
         return False
 
-    def _click(self, position):
-        """Select what was clicked with the Pan tool."""
-        self.scene().clearSelection()
+    def _click(self, position, modifiers):
+        """Select what was clicked. With Shift or Cmd, add it or take it away."""
         item = self.itemAt(position)
-        if isinstance(item, LabelItem):
-            item.setSelected(True)
+        adding = modifiers & (
+            Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier
+        )
+        if adding:
+            if isinstance(item, LabelItem):
+                item.setSelected(not item.isSelected())
+        else:
+            self.select_items([item] if isinstance(item, LabelItem) else [])
+
+    # --- drawing a new label's box --------------------------------------
+
+    def _start_draft(self, position):
+        point = self.mapToScene(position)
+        for page in self.pages:
+            if page.sceneBoundingRect().contains(point):
+                self._draft_start = page.mapFromScene(point)
+                self._draft = QGraphicsRectItem(page)
+                pen = QPen(SELECTED_COLOUR, 2, Qt.PenStyle.DashLine)
+                pen.setCosmetic(True)
+                self._draft.setPen(pen)
+                self._draft.setZValue(1)
+
+    def _stretch_draft(self, position):
+        page = self._draft.parentItem()
+        end = page.mapFromScene(self.mapToScene(position))
+        box = QRectF(self._draft_start, end).normalized() & page.boundingRect()
+        self._draft.setRect(box)
+
+    def _end_draft(self):
+        if self._draft is not None:
+            self.scene().removeItem(self._draft)
+            self._draft = None
+
+    def _finish_draft(self):
+        """Hand over the box, which stays on show while the label is typed."""
+        if self._draft is None:
+            return
+        page, box = self._draft.parentItem().number, self._draft.rect()
+        if min(box.width(), box.height()) >= SMALLEST_BOX:
+            self.box_drawn.emit(page, box.getCoords())
+        self._end_draft()
 
     # --- drawing --------------------------------------------------------
 
@@ -387,8 +516,16 @@ class PdfView(QGraphicsView):
         return super().viewportEvent(event)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and not self.isInteractive():
-            self._press = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton:
+            position = event.position().toPoint()
+            shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+            if self._tool != "Select":
+                self._press = position
+                if self._tool == "Label":
+                    self._start_draft(position)
+            elif shift and isinstance(self.itemAt(position), LabelItem):
+                self._click(position, event.modifiers())
+                return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -397,10 +534,25 @@ class PdfView(QGraphicsView):
             position, start = event.position().toPoint(), self._press
             self._press = None
             if (position - start).manhattanLength() < QApplication.startDragDistance():
-                self._click(position)
+                self._end_draft()
+                self._click(position, event.modifiers())
+            elif self._draft is not None:
+                self._stretch_draft(position)
+                # Once this event is over, since a dialog will open.
+                QTimer.singleShot(0, self, self._finish_draft)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self._end_draft()
+            self._press = None
+            self.scene().clearSelection()
+        else:
+            super().keyPressEvent(event)
 
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
+        if self._draft is not None and self._press is not None:
+            self._stretch_draft(event.position().toPoint())
         point = self.mapToScene(event.position().toPoint())
         for item in self.pages:
             if item.sceneBoundingRect().contains(point):

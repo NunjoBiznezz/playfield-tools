@@ -127,7 +127,7 @@ def test_pan_and_select_tools(window, pdf):
     view = window.view
     assert view.dragMode() == view.DragMode.ScrollHandDrag
     window.tool_actions["Select"].trigger()
-    assert view.dragMode() == view.DragMode.NoDrag
+    assert view.dragMode() == view.DragMode.RubberBandDrag
     assert not window.tool_actions["Wire"].isEnabled()
 
 
