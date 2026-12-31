@@ -168,7 +168,10 @@ class PdfView(QGraphicsView):
         self.path = path
         self.label_file = None
         self.undo_stack = QUndoStack(self)
-        self.fit = "page"  # "page", "width" or None
+        # "page" shows it all, "width" fills the window across, "fill" fills it in
+        # whichever direction the page is short. None once zoomed by hand.
+        self.fit = "fill"
+        self._placed = False  # until first drawn, sizes are still settling
         self._page = 0
         self._zoom = 1.0
         self._press = None
@@ -233,7 +236,8 @@ class PdfView(QGraphicsView):
         per_point = self.logicalDpiX() / 72
         across = (self.width() - bar) / (page.size.width() + 2 * PAGE_GAP) / per_point
         down = (self.height() - bar) / (page.size.height() + 2 * PAGE_GAP) / per_point
-        self.set_zoom(across if self.fit == "width" else min(across, down), keep_fit=True)
+        zoom = {"page": min(across, down), "width": across, "fill": max(across, down)}[self.fit]
+        self.set_zoom(zoom, keep_fit=True)
 
     # --- pages ----------------------------------------------------------
 
@@ -248,7 +252,10 @@ class PdfView(QGraphicsView):
         y = rect.center().y()
         if rect.height() > shown.height():
             y = rect.top() - PAGE_GAP / 2 + shown.height() / 2
-        self.centerOn(rect.center().x(), y)
+        x = rect.center().x()
+        if self.fit == "fill" and rect.width() > shown.width():
+            x = rect.left() - PAGE_GAP / 2 + shown.width() / 2
+        self.centerOn(x, y)
         self._set_page(item.number)
 
     def _set_page(self, number):
@@ -326,6 +333,7 @@ class PdfView(QGraphicsView):
 
     def refresh(self):
         """Render what is on screen, and free pages far from it."""
+        self._placed = True
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         scale = self.transform().m11() * self.devicePixelRatioF()
         nearby = shown.adjusted(0, -shown.height(), 0, shown.height())
@@ -348,11 +356,16 @@ class PdfView(QGraphicsView):
     # --- events ---------------------------------------------------------
 
     def resizeEvent(self, event):
+        corner = self.mapToScene(0, 0)
         super().resizeEvent(event)
         if self.fit:
             page = self._page
             self._apply_fit()
-            self.go_to_page(page)
+            if self.fit == "page" or not self._placed:
+                self.go_to_page(page)
+            else:  # stay at the same place on the page
+                shown = self.mapToScene(self.viewport().rect()).boundingRect()
+                self.centerOn(corner.x() + shown.width() / 2, corner.y() + shown.height() / 2)
         self._view_moved()
 
     def wheelEvent(self, event):

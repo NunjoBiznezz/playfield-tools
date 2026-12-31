@@ -1,7 +1,8 @@
 import os
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QMarginsF, QSizeF, Qt
+from PySide6.QtGui import QPageSize, QPainter, QPdfWriter
 from PySide6.QtTest import QTest
 
 
@@ -23,14 +24,55 @@ def settle(view):
     pytest.fail("the page was never drawn")
 
 
-def test_open_fits_the_page_and_draws_it(window, pdf):
+def shown(view):
+    return view.mapToScene(view.viewport().rect()).boundingRect()
+
+
+def test_open_fills_the_short_side_of_the_page(window, app, tmp_path, pdf):
+    # The tall page fills the window across, starting at the top.
+    window.open_path(pdf)
+    settle(window.view)
+    page = window.view.pages[0].sceneBoundingRect()
+    assert page.width() < shown(window.view).width() < page.width() * 1.1
+    assert shown(window.view).top() <= page.top()
+    assert shown(window.view).height() < page.height()
+
+    # A wide one fills it top to bottom, starting at the left.
+    path = tmp_path / "wide.pdf"
+    writer = QPdfWriter(str(path))
+    writer.setPageSize(QPageSize(QSizeF(60, 12), QPageSize.Unit.Inch))
+    writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+    QPainter(writer).end()
+    window.open_path(str(path))
+    settle(window.view)
+    page = window.view.pages[0].sceneBoundingRect()
+    assert page.height() < shown(window.view).height() < page.height() * 1.1
+    assert shown(window.view).left() <= page.left()
+    assert shown(window.view).width() < page.width()
+
+
+def test_resizing_keeps_your_place(window, pdf):
+    window.open_path(pdf)
+    view = window.view
+    settle(view)
+    view.verticalScrollBar().setValue(view.verticalScrollBar().maximum() // 3)
+    top = shown(view).top()
+    window.docks["Properties"].hide()
+    window.resize(1000, 700)
+    settle(view)
+    assert shown(view).top() == pytest.approx(top, abs=10)
+    page = view.pages[0].sceneBoundingRect()
+    assert page.width() < shown(view).width() < page.width() * 1.1
+
+
+def test_fit_page_shows_and_draws_it(window, pdf):
     assert window.open_path(pdf)
+    window.fit_page.trigger()
     view = window.view
     settle(view)
     assert len(view.pages) == 2
     assert view.pages[0].size.height() == pytest.approx(4320, abs=1)
-    shown = view.mapToScene(view.viewport().rect()).boundingRect()
-    assert shown.contains(view.pages[0].sceneBoundingRect())
+    assert shown(view).contains(view.pages[0].sceneBoundingRect())
     assert colour_at(view, 0, 756, 2916) == "#ff0000"
     assert colour_at(view, 0, 300, 300) == "#ffffff"
 
