@@ -3,6 +3,7 @@
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QComboBox,
     QFormLayout,
     QLabel,
     QLineEdit,
@@ -75,6 +76,10 @@ class Placeholder(QWidget):
         QVBoxLayout(self).addWidget(label)
 
 
+# How far the page is turned to read a label, and which way that makes the text run.
+DIRECTIONS = {0: "Across", 90: "Down the page", 270: "Up the page", 180: "Upside down"}
+
+
 class AlsoEdit(QPlainTextEdit):
     """A multi-line box that, like QLineEdit, says when you leave it."""
 
@@ -100,6 +105,10 @@ class PropertiesPanel(QWidget):
         self.summary = QLabel(wordWrap=True)
         self.text = QLineEdit(maxLength=MAX_TEXT)
         self.also = AlsoEdit(maximumHeight=90, tabChangesFocus=True)
+        self.direction = QComboBox()
+        for rotation, name in DIRECTIONS.items():
+            self.direction.addItem(name, rotation)
+        self.direction.activated.connect(self._turn)
         self.check_button = QPushButton("Mark Checked")
         self.text.editingFinished.connect(self.commit)
         # Back to the page, so Undo and the single-key shortcuts act there.
@@ -109,6 +118,7 @@ class PropertiesPanel(QWidget):
         form.addRow(self.summary)
         form.addRow("Printed text", self.text)
         form.addRow("Also searchable as (one per line)", self.also)
+        form.addRow("Text runs", self.direction)
         form.addRow(self.check_button)
         # In the plan, but not in the PDF's data yet.
         form.addRow("Belongs to", QLineEdit(enabled=False))
@@ -132,6 +142,11 @@ class PropertiesPanel(QWidget):
         self.also.setPlainText("\n".join(label.also) if label else "")
         self.text.setEnabled(label is not None)
         self.also.setEnabled(label is not None)
+        # Blank when the selected labels differ.
+        rotations = {item.label.rotation for item in items}
+        same = rotations.pop() if len(rotations) == 1 else None
+        self.direction.setCurrentIndex(self.direction.findData(same) if items else -1)
+        self.direction.setEnabled(bool(items))
         self.check_button.setEnabled(any(not item.label.checked for item in items))
         if label:
             state = "Checked" if label.checked else f"Not checked ({label.state})"
@@ -167,6 +182,10 @@ class PropertiesPanel(QWidget):
             self.refresh()
         else:
             self._view.edit_label(self._item, text, also)
+
+    def _turn(self, index):
+        self.commit()
+        self._view.turn_selected(self.direction.itemData(index))
 
     def _mark_checked(self):
         self.commit()

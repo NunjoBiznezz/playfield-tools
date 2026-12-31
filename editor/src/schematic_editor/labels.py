@@ -30,13 +30,23 @@ class Label:
 
     def __init__(self, word, scale):
         self.word = word
-        x0, y0, x1, y1 = (value * scale for value in word["box"])
-        self.box = (x0, y0, x1, y1)  # points from the page's top left
-        word["text"]  # raise now if it is missing
+        self._scale = scale
+        self.box, self.text  # raise now if either is missing or no good
 
     @property
     def text(self):
         return self.word["text"]
+
+    @property
+    def box(self):
+        """x0, y0, x1, y1 in points from the page's top left."""
+        x0, y0, x1, y1 = (value * self._scale for value in self.word["box"])
+        return x0, y0, x1, y1
+
+    @property
+    def rotation(self):
+        """How far the page was turned to read it: 0, 90, 180 or 270."""
+        return self.word.get("r", 0)
 
     @property
     def also(self):
@@ -66,6 +76,9 @@ class Label:
             del word["also"]
         return word
 
+    def turned(self, rotation):
+        return {**self.word, "r": rotation, "src": "user", "ok": True}
+
     def marked_checked(self):
         return {**self.word, "ok": True}
 
@@ -92,11 +105,7 @@ class LabelFile:
 
     def new_label(self, page, box, text):
         """A label for `box`, in points on page number `page`. Doesn't add it."""
-        width, height = self._sizes[page]
-        per_point = self._dpi / 72
-        x0, y0, x1, y1 = (round(value * per_point) for value in box)
-        x0, x1 = max(0, x0), min(width, x1)
-        y0, y1 = max(0, y0), min(height, y1)
+        x0, y0, x1, y1 = self._pixels(page, box)
         rotation = 0
         if y1 - y0 > 1.5 * (x1 - x0):
             # Sideways: assume it reads the way most sideways labels here do.
@@ -106,6 +115,20 @@ class LabelFile:
             {"text": text, "conf": 100, "r": rotation, "box": [x0, y0, x1, y1],
              "src": "user", "ok": True}
         )
+
+    def reboxed(self, label, page, box, redrawn=False):
+        """The record for `label` with a new box, in points on page number `page`."""
+        word = {**label.word, "box": self._pixels(page, box), "src": "user", "ok": True}
+        if redrawn:
+            # A box drawn by hand fits the text, so it needs no separate letter height.
+            word.pop("h", None)
+        return word
+
+    def _pixels(self, page, box):
+        """`box` as whole pixels of the page image, kept inside it."""
+        width, height = self._sizes[page]
+        x0, y0, x1, y1 = (round(value * self._dpi / 72) for value in box)
+        return [max(0, x0), max(0, y0), min(width, x1), min(height, y1)]
 
     def joined_label(self, labels):
         """One label holding the phrase the labels make, in reading order. Doesn't add it.
