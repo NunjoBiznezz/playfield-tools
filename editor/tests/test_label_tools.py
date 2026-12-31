@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtTest import QTest
 from test_editing import opened, pick, words  # noqa: F401  (opened is a fixture)
 from test_labels import click
@@ -27,12 +27,28 @@ def word(text, box, **more):
     return {"text": text, "conf": 90, "r": 0, "box": box, "src": "ocr", **more}
 
 
+def draw(window, start, end):
+    window.tool_actions["Label"].trigger()
+    drag(window.view, start, end)
+    return window.view._entry
+
+
 def test_draw_a_new_label(opened, labelled):
-    opened.ask_label_text = lambda: " KNOCKER "
-    opened.tool_actions["Label"].trigger()
-    drag(opened.view, (300, 200), (400, 230))
-    assert texts(opened) == ["TILT RE.", "RE.", "BLU-Y", "KNOCKER"]
-    assert opened.properties.text.text() == "KNOCKER"
+    view = opened.view
+    entry = draw(opened, (300, 200), (400, 230))
+    assert entry.hasFocus()
+    QTest.keyClicks(entry, " KNOCKER j")  # J is also a shortcut
+    QTest.keyClick(entry, Qt.Key.Key_Return)
+    # Straight away, with no chance for anything else to refresh the page.
+    item = view.label_items[-1]
+    assert view.itemAt(view.mapFromScene(item.sceneBoundingRect().center())) is item
+    assert texts(opened) == ["TILT RE.", "RE.", "BLU-Y", "KNOCKER j"]
+    assert opened.properties.text.text() == "KNOCKER j"
+    assert view._entry is None and view.hasFocus()
+    click(view, 100, 160)
+    click(view, 350, 215)
+    assert view.selected_items() == [item]
+
     assert opened.save()
     new = words(labelled)[-1]
     assert (new["src"], new["r"], new["ok"]) == ("user", 0, True)
@@ -43,16 +59,63 @@ def test_draw_a_new_label(opened, labelled):
     assert len(words(labelled)) == 3
 
 
+def test_new_label_is_drawn_at_once(opened):
+    entry = draw(opened, (300, 200), (400, 230))
+    painted = []
+    viewport = opened.view.viewport()
+    viewport.installEventFilter(watcher := Watcher(painted))
+    QTest.keyClicks(entry, "KNOCKER")
+    painted.clear()
+    QTest.keyClick(entry, Qt.Key.Key_Return)
+    QTest.qWait(50)
+    viewport.removeEventFilter(watcher)
+    assert viewport.rect() in painted
+
+
+class Watcher(QObject):
+    def __init__(self, painted):
+        super().__init__()
+        self.painted = painted
+
+    def eventFilter(self, target, event):
+        if event.type() == QEvent.Type.Paint:
+            self.painted.append(event.rect())
+        return False
+
+
 def test_new_label_can_be_abandoned(opened):
-    opened.ask_label_text = lambda: ""
-    opened.tool_actions["Label"].trigger()
-    drag(opened.view, (300, 200), (400, 230))
-    drag(opened.view, (300, 200), (301, 200))
-    assert opened.view.undo_stack.isClean()
-    assert opened.view._draft is None
+    view = opened.view
+    entry = draw(opened, (300, 200), (400, 230))
+    QTest.keyClicks(entry, "NO")
+    QTest.keyClick(entry, Qt.Key.Key_Escape)
+    assert view._entry is None and view._draft is None
+    entry = draw(opened, (300, 200), (400, 230))
+    QTest.keyClick(entry, Qt.Key.Key_Return)  # nothing typed
+    assert draw(opened, (300, 200), (301, 200)) is None  # too small
+    assert view.undo_stack.isClean()
+    assert view._draft is None
     # A plain click still selects.
-    click(opened.view, 100, 160)
+    click(view, 100, 160)
     assert opened.properties.text.text() == "TILT RE."
+
+
+def test_adding_at_the_edge_does_not_move_the_page(opened):
+    view = opened.view
+    view.set_zoom(3)
+    view.centerOn(view.pages[0].mapToScene(300, 300))
+    left = view.mapToScene(0, 200)
+    before = (view.horizontalScrollBar().value(), view.verticalScrollBar().value())
+    corner = view.pages[0].mapFromScene(left)
+    QTest.keyClicks(draw(opened, (corner.x(), corner.y()), (corner.x() + 40, corner.y() + 12)), "X")
+    assert opened.save()
+    assert (view.horizontalScrollBar().value(), view.verticalScrollBar().value()) == before
+
+
+def test_typing_is_kept_when_you_move_on(opened, labelled):
+    QTest.keyClicks(draw(opened, (300, 200), (400, 230)), "ONE")
+    QTest.keyClicks(draw(opened, (300, 260), (400, 290)), "TWO")
+    assert opened.save()
+    assert [w["text"] for w in words(labelled)][3:] == ["ONE", "TWO"]
 
 
 def test_new_sideways_label_reads_like_the_others(labelled):

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsView,
+    QLineEdit,
 )
 
 from .labels import MAX_TEXT
@@ -98,14 +99,17 @@ class LabelItem(QGraphicsItem):
     """The box round one label."""
 
     def __init__(self, label, page_item):
-        super().__init__(page_item)
+        super().__init__()
         self.label = label
         x0, y0, x1, y1 = label.box
         self.rect = QRectF(x0, y0, x1 - x0, y1 - y0)
+        # The outline is a fixed width on screen, so allow for it when zoomed out.
+        self.bounds = self.rect.adjusted(-4, -4, 4, 4)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         # Small boxes go on top, so one inside a larger box can be clicked.
         self.setZValue(-self.rect.width() * self.rect.height())
         self.refresh()
+        self.setParentItem(page_item)  # last: this puts it in the scene
 
     def refresh(self):
         """Call after the label changes."""
@@ -113,8 +117,7 @@ class LabelItem(QGraphicsItem):
         self.update()
 
     def boundingRect(self):
-        # The outline is a fixed width on screen, so allow for it when zoomed out.
-        return self.rect.adjusted(-4, -4, 4, 4)
+        return self.bounds
 
     def shape(self):
         path = QPainterPath()
@@ -190,7 +193,6 @@ class PdfView(QGraphicsView):
     cursor_moved = Signal(int, QPointF)  # page number, position in points
     selection_changed = Signal()
     labels_changed = Signal()
-    box_drawn = Signal(int, tuple)  # page number, x0 y0 x1 y1 in points
 
     def __init__(self, document: QPdfDocument, path, parent=None):
         super().__init__(parent)
@@ -209,11 +211,15 @@ class PdfView(QGraphicsView):
         self._tool = "Select"
         self._draft = None  # the box being drawn with the Label tool
         self._draft_start = None
+        self._entry = None  # where the new label's text is typed
         self._labels_shown = True
         self._resume = 0  # where next_to_check goes on from after a delete
         self.label_items = []  # in the order they are saved
 
         self.setScene(QGraphicsScene(self))
+        # Without this Qt keeps an index of where items are. On a Mac, new labels could be
+        # missing from it, so they were neither drawn nor clickable until it was rebuilt.
+        self.scene().setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)
         self.scene().selectionChanged.connect(self._selection_changed)
         self.setBackgroundBrush(QColor("#5b6068"))
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -301,6 +307,7 @@ class PdfView(QGraphicsView):
 
     def set_tool(self, name):
         """Pan, Select or Label."""
+        self.finish_typing()
         self._end_draft()
         self._tool = name
         mode = QGraphicsView.DragMode
@@ -331,6 +338,7 @@ class PdfView(QGraphicsView):
             item.setVisible(self._labels_shown)
         for page, item in enumerate(self.pages):
             self.label_file.pages[page] = [i.label for i in items if i.parentItem() is item]
+        self.viewport().update()
         self.labels_changed.emit()
 
     def add_label(self, page, box, text):
@@ -373,14 +381,14 @@ class PdfView(QGraphicsView):
         return self.scene().selectedItems()
 
     def select_items(self, items):
-        """Select labels, bringing the first into view if it isn't already."""
+        """Select labels, bringing the first into view if it is off screen."""
         if set(items) != set(self.selected_items()):
             self.scene().clearSelection()
             for item in items:
                 item.setSelected(True)
         if items:
             shown = self.mapToScene(self.viewport().rect()).boundingRect()
-            if not shown.contains(items[0].sceneBoundingRect()):
+            if not shown.intersects(items[0].sceneBoundingRect()):
                 self.centerOn(items[0])
 
     def _selection_changed(self):
@@ -442,22 +450,57 @@ class PdfView(QGraphicsView):
         self._draft.setRect(box)
 
     def _end_draft(self):
+        entry, self._entry = self._entry, None
+        if entry is not None:
+            entry.hide()
+            entry.deleteLater()
         if self._draft is not None:
             self.scene().removeItem(self._draft)
             self._draft = None
 
-    def _finish_draft(self):
-        """Hand over the box, which stays on show while the label is typed."""
-        if self._draft is None:
+    def _ask_for_text(self):
+        """The box is drawn: show somewhere to type, just under it."""
+        box = self._draft.rect()
+        if min(box.width(), box.height()) < SMALLEST_BOX:
+            self._end_draft()
             return
-        page, box = self._draft.parentItem().number, self._draft.rect()
-        if min(box.width(), box.height()) >= SMALLEST_BOX:
-            self.box_drawn.emit(page, box.getCoords())
+        self._entry = QLineEdit(self.viewport())
+        self._entry.setMaxLength(MAX_TEXT)
+        self._entry.setPlaceholderText("Type the text, then Enter")
+        # Enter, or clicking anywhere else. Esc is handled by keyPressEvent.
+        self._entry.editingFinished.connect(self.finish_typing)
+        self._place_entry()
+        self._entry.show()
+        self._entry.setFocus()
+
+    def _place_entry(self):
+        box = self.mapFromScene(self._draft.sceneBoundingRect()).boundingRect()
+        width = max(box.width(), 200)
+        height = self._entry.sizeHint().height()
+        x = min(max(box.left(), 0), self.viewport().width() - width)
+        y = box.bottom() + 4
+        if y + height > self.viewport().height():
+            y = max(box.top() - 4 - height, 0)
+        self._entry.setGeometry(x, y, width, height)
+
+    def finish_typing(self):
+        """Add the label being typed, if there is one with any text."""
+        if self._entry is None:
+            return
+        text = self._entry.text().strip()
+        page, box = self._draft.parentItem().number, self._draft.rect().getCoords()
+        had_focus = self._entry.hasFocus()
         self._end_draft()
+        if had_focus:
+            self.setFocus()
+        if text:
+            self.add_label(page, box, text)
 
     # --- drawing --------------------------------------------------------
 
     def _view_moved(self):
+        if self._entry is not None:
+            self._place_entry()
         self._settle.start()
 
     def refresh(self):
@@ -516,6 +559,7 @@ class PdfView(QGraphicsView):
         return super().viewportEvent(event)
 
     def mousePressEvent(self, event):
+        self.finish_typing()
         if event.button() == Qt.MouseButton.LeftButton:
             position = event.position().toPoint()
             shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
@@ -538,14 +582,16 @@ class PdfView(QGraphicsView):
                 self._click(position, event.modifiers())
             elif self._draft is not None:
                 self._stretch_draft(position)
-                # Once this event is over, since a dialog will open.
-                QTimer.singleShot(0, self, self._finish_draft)
+                self._ask_for_text()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
-            self._end_draft()
             self._press = None
-            self.scene().clearSelection()
+            if self._draft is not None:
+                self._end_draft()
+                self.setFocus()
+            else:
+                self.scene().clearSelection()
         else:
             super().keyPressEvent(event)
 

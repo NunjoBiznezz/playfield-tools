@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from .labels import MAX_TEXT, LabelFile, SaveError
+from .labels import LabelFile, SaveError
 from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
 from .pdf_view import PdfView
 
@@ -317,7 +317,6 @@ class MainWindow(QMainWindow):
         view = PdfView(document, path)
         view.selection_changed.connect(self._show_selection)
         view.labels_changed.connect(self._labels_changed)
-        view.box_drawn.connect(self._box_drawn)
         view.undo_stack.cleanChanged.connect(lambda _clean: self._show_names())
         self.undo_group.addStack(view.undo_stack)
         view.zoom_changed.connect(self._show_zoom)
@@ -369,7 +368,7 @@ class MainWindow(QMainWindow):
 
     def _ok_to_close(self, view):
         """Offer to save unsaved edits. False if the person cancels or saving fails."""
-        self.properties.commit()
+        self._commit()
         if view.undo_stack.isClean():
             return True
         self.tabs.setCurrentWidget(view)
@@ -391,13 +390,13 @@ class MainWindow(QMainWindow):
     # --- saving ----------------------------------------------------------
 
     def save(self):
-        self.properties.commit()
+        self._commit()
         if self.view.undo_stack.isClean():
             return True
         return self._save_to(self.view.path)
 
     def save_as(self):
-        self.properties.commit()
+        self._commit()
         path, _ = QFileDialog.getSaveFileName(
             self, "Save Schematic As", self.view.path, "PDF files (*.pdf)"
         )
@@ -535,44 +534,40 @@ class MainWindow(QMainWindow):
         self.join_action.setEnabled(chosen > 1)
 
     def _delete(self):
-        self.properties.commit()
+        self._commit()
         self.view.delete_selected()
 
     def _join(self):
-        self.properties.commit()
+        self._commit()
         problem = self.view.join_problem()
         if problem:
             self.statusBar().showMessage(problem, 6000)
         else:
             self.view.join_selected()
 
-    def _box_drawn(self, page, box):
-        view = self.view
-        text = self.ask_label_text().strip()
-        if text:
-            view.add_label(page, box, text[:MAX_TEXT])
-
-    def ask_label_text(self):
-        text, ok = QInputDialog.getText(self, "New Label", "Text printed in the box:")
-        return text if ok else ""
-
     def _labels_changed(self):
         self.properties.refresh()
 
+    def _commit(self):
+        """Apply anything typed but not yet entered."""
+        if self.view:
+            self.view.finish_typing()
+        self.properties.commit()
+
     def _undo(self):
-        self.properties.commit()  # so half-typed text is what gets undone
+        self._commit()  # so half-typed text is what gets undone
         self.undo_group.undo()
 
     def _redo(self):
-        self.properties.commit()
+        self._commit()
         self.undo_group.redo()
 
     def _mark_checked(self):
-        self.properties.commit()
+        self._commit()
         self.view.mark_checked()
 
     def _next_to_check(self):
-        self.properties.commit()
+        self._commit()
         if not self.show_labels.isChecked():
             self.show_labels.trigger()
         if not self.view.next_to_check():
