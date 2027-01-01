@@ -96,6 +96,7 @@ class Label:
     def edited(self, text, also):
         """The record with new wording. An edited label counts as checked."""
         word = {**self.word, "text": text, "also": list(also), "src": "user", "ok": True}
+        word.pop("as_is", None)
         if not also:
             del word["also"]
         return word
@@ -103,8 +104,9 @@ class Label:
     def turned(self, rotation):
         return {**self.word, "r": rotation, "src": "user", "ok": True}
 
-    def marked_checked(self):
-        return {**self.word, "ok": True}
+    def marked_checked(self, as_is=False):
+        """`as_is` is for one that looks odd: it is right all the same."""
+        return {**self.word, "ok": True, **({"as_is": True} if as_is else {})}
 
     @property
     def is_note(self):

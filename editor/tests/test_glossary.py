@@ -153,3 +153,47 @@ def test_switching_tabs(listed, pdf):
     listed.tabs.setCurrentIndex(0)
     assert len(listed.glossary.lists["colors"].entries()) == 10
     assert glossary(listed)
+
+
+@pytest.mark.parametrize("text, said", [
+    ("P-O", "P is not"), ("GREY-C", "C is not"), ("BLU-KA", "KA is not"), ("se-B", "se is not"),
+    ("BR-", "missing"), ("-R", "missing"), ("8-0", "digits"), ("8-A", "A is not"),
+])
+def test_doubts_wire_colors_that_are_not_in_the_table(text, said):
+    assert said in williams.wire_doubt(text)
+
+
+@pytest.mark.parametrize("text", [
+    "B-Y", "-YELLOW-", "-O-", "G-Y-W", "M-B", "IND.-D", "R - Red", "M-29-1100", "KICK-OFF",
+    "10-PT", "7-A", "7-8", "23-G", "R-Red", "GATE RE.", "TO R-O @ 19C", "", "-",
+])
+def test_does_not_doubt_others(text):
+    assert williams.wire_doubt(text) == ""
+
+
+def test_no_doubts_without_a_color_table():
+    assert Glossary().wire_doubt("P-O") == ""
+
+
+def test_next_to_check_stops_at_an_odd_wire_color(opened):
+    view, panel = opened.view, opened.properties
+    view.label_file.glossary = williams
+    for item in view.label_items:
+        view.select_items([item])
+        view.mark_checked()
+    view.scene().clearSelection()
+    assert not view.next_to_check()
+    view.edit_label(view.label_items[2], "P-Y", [])
+    view.scene().clearSelection()
+    assert view.next_to_check() and view.selected_items() == [view.label_items[2]]
+    assert "P is not in the color table" in panel.summary.text()
+    panel.check_button.click()  # it is right
+    view.scene().clearSelection()
+    assert not view.next_to_check()
+    view.edit_label(view.label_items[2], "P-G", [])
+    assert view.next_to_check()
+
+
+def test_grey_is_no_surprise_though_the_printed_table_leaves_it_out():
+    table = Glossary({"colors": [["Y", "Yellow"], ["Blu", "Blue"]]})
+    assert table.wire_doubt("GREY-Y") == "" and "P is" in table.wire_doubt("P-Y")

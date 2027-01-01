@@ -568,22 +568,39 @@ class PdfView(QGraphicsView):
         self.undo_stack.push(ChangeLabels(self, "Edit Label", [(item, item.label.edited(text, also))]))
 
     def mark_checked(self):
-        items = [item for item in self.selected_items() if not item.label.checked]
+        items = [item for item in self.selected_items() if self.needs_check(item)]
         if items:
-            changes = [(item, item.label.marked_checked()) for item in items]
+            changes = [
+                (item, item.label.marked_checked(bool(self.doubt(item)))) for item in items
+            ]
             self.undo_stack.push(ChangeLabels(self, "Mark Checked", changes))
 
-    def next_to_check(self):
-        """Go to the next unchecked label after the selected one. False if none is left.
+    def doubt(self, item):
+        """What is odd about a label that looks like a misread wire color, until somebody has
+        said that it is right."""
+        label = item.label
+        if label.symbol or label.is_note or label.word.get("as_is"):
+            return ""
+        return self.label_file.glossary.wire_doubt(label.text)
 
-        Goes through the unsure and doubtful ones first, then the rest.
+    def needs_check(self, item):
+        return not item.label.checked or bool(self.doubt(item))
+
+    def next_to_check(self):
+        """Go to the next label to check after the selected one. False if none is left.
+
+        Goes through the unsure and doubtful ones first, and wire colors that are not in the
+        color table even if they were checked. Then the rest.
         """
         selected = self.selected_items()
         start = self.label_items.index(selected[0]) + 1 if selected else self._resume
         order = self.label_items[start:] + self.label_items[:start]
-        shaky = [item for item in order if item.label.state in ("unsure", "doubtful")]
+        shaky = [
+            item for item in order
+            if item.label.state in ("unsure", "doubtful") or self.doubt(item)
+        ]
         for item in shaky or order:
-            if not item.label.checked:
+            if self.needs_check(item):
                 self.go_to(item)
                 return True
         return False

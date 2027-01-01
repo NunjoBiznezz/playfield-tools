@@ -70,6 +70,9 @@ Tests: `pytest`
 - Note, in Properties and on the right-click menu, is for what only informs: the name and
   number of the game, the maker's address. Notes have a grey outline once checked, can be
   searched for, and are never taken for the name of a component
+- Next Label to Check (N) also stops at what looks like a wire color but isn't in the
+  color table, such as P-O for R-O, even if it is marked checked. Mark Checked says it is
+  right as it is
 - Change to Symbol, in Properties and on the right-click menu, is for a drawing that was
   read as text, such as a circle taken for an O. It works on several labels at once
 - The number printed in a coil (M-29-1100) is shown in Properties and the Components

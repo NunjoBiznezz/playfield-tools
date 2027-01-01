@@ -112,6 +112,39 @@ class Glossary:
         """Whether it is a wire colour and nothing else."""
         return self._wire(text) is not None
 
+    def wire_doubt(self, text):
+        """What is odd about a label that looks like a wire color but isn't one in the table,
+        as P-O or BR-. "" if nothing is, or if it is something else altogether."""
+        if not self.colors or not re.search(DASH, text) or len(text) > 16:
+            return ""
+        if self.is_wire(text) or coil_number(text) or re.search(rf"\s{DASH}\s", text):
+            return ""
+        pieces = [piece.strip(" .") for piece in re.split(DASH, text)]
+        if len(pieces) > 4 or not all(re.fullmatch(r"[A-Za-z0-9]{0,6}", p) for p in pieces):
+            return ""
+
+        usual = {letters(printed) for printed, _ in WILLIAMS["colors"]}  # Grey, for one
+
+        def known(piece):
+            code = letters(piece).replace("0", "O").replace("8", "B")
+            return code in self._color or code in usual
+
+        named = [piece for piece in pieces if piece]
+        if len(named) > 1 and letters(text) in {letters(p) for p, _ in self.abbreviations}:
+            return ""  # M-B
+        odd = [piece for piece in named if not known(piece)]
+        digits = any(c.isdigit() for c in text)
+        if len(odd) == len(named) or (odd and not any(c.isalpha() for c in text)):
+            return ""  # something else, such as 7-8
+        if any(len(piece) > 1 and piece.isdigit() for piece in odd):
+            return ""  # 23-G
+        if odd:
+            verb = "is" if len(odd) == 1 else "are"
+            return f"{' and '.join(dict.fromkeys(odd))} {verb} not in the color table"
+        if len(named) == 1:
+            return "a color seems to be missing"
+        return "it has digits where the letters should be" if digits else ""
+
     def _look_up(self, text):
         if text not in self._known:
             number = coil_number(text)
