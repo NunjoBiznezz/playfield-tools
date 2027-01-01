@@ -155,6 +155,9 @@ editor and carry on another day, or send the PDF to someone else to carry on. Th
 only on your computer; press Ctrl-C in the terminal to stop it. It only works on PDFs made by
 schematic-ocr 1.2 or later.
 
+A PDF with components in it, made in the desktop editor (`editor/`), can't be opened
+here, because saving would lose their links to the labels. Use the desktop editor.
+
 ## Troubleshooting
 
 - **"WARNING: using the Tesseract engine"** - docTR isn't installed in the tool's

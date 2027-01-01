@@ -12,7 +12,9 @@ from collections import Counter
 from pathlib import Path
 
 import pikepdf
-from schematic_ocr.pdfdata import DATA_NAME, frame_size, read_pdf, write_pdf
+from schematic_ocr.pdfdata import DATA_NAME, component_terms, frame_size, read_pdf, write_pdf
+
+from .catalog import Catalog
 
 MAX_TEXT = 200  # the browser editor trims to these when it saves
 MAX_ALSO = 10
@@ -95,13 +97,20 @@ class LabelFile:
             self._dpi = data["dpi"]
             self._sizes = [(page["width"], page["height"]) for page in data["pages"]]
             self.pages = [[self._label(word) for word in page["words"]] for page in data["pages"]]
-            self._meta = {k: v for k, v in data.items() if k not in ("pages", "dpi")}
+            self.catalog = Catalog(data.get("components", ()), data.get("units", ()))
+            kept_apart = ("version", "pages", "dpi", "components", "units")
+            self._meta = {k: v for k, v in data.items() if k not in kept_apart}
         except pikepdf.PasswordError as error:
             raise ValueError("Labels in password-protected PDFs are not supported.") from error
         except (
             pikepdf.PdfError, OSError, AttributeError, KeyError, TypeError, ZeroDivisionError,
         ) as error:
             raise ValueError(f"The label data could not be read ({error!r}).") from error
+
+    def terms(self, label):
+        """Everything a label can be found by."""
+        extra = component_terms(label.word, self.catalog.entries)
+        return [label.text, *label.also, *extra]
 
     def new_label(self, page, box, text):
         """A label for `box`, in points on page number `page`. Doesn't add it."""
@@ -161,6 +170,12 @@ class LabelFile:
         also = list(dict.fromkeys(term for word in words for term in word.get("also", [])))
         if also:
             joined["also"] = also[:MAX_ALSO]
+        for field in ("component", "part"):  # kept where the words agree
+            values = {word[field] for word in words if word.get(field)}
+            if len(values) == 1:
+                joined[field] = values.pop()
+        if "component" not in joined:
+            joined.pop("part", None)
         return self._label(joined)
 
     def _label(self, word):
@@ -209,11 +224,12 @@ class LabelFile:
                 prefix=".schematic-editor-", dir=os.path.dirname(target) or "."
             ) as folder:
                 draft = os.path.join(folder, os.path.basename(target))
-                write_pdf(draft, pages, self._dpi, self._meta)
+                records = self.catalog.records()
+                write_pdf(draft, pages, self._dpi, {**self._meta, **records})
                 data, jpegs = read_pdf(draft)
-                if jpegs != self._jpegs or [p["words"] for p in data["pages"]] != [
-                    p["words"] for p in pages
-                ]:
+                same_words = [p["words"] for p in data["pages"]] == [p["words"] for p in pages]
+                same_records = {k: data[k] for k in ("components", "units") if k in data} == records
+                if jpegs != self._jpegs or not same_words or not same_records:
                     raise SaveError("The new file did not read back correctly.")
                 digest = _digest(draft)
                 if os.path.exists(target):

@@ -14,6 +14,16 @@ A word:  {"text": "FUSE", "conf": 97, "r": 0, "box": [x0, y0, x1, y1],
     also  - more words searchable at the same spot (from word fixing, or added by hand)
     src   - "user" once corrected or added in the editor; ok - looked at and accepted
     h     - (optional) letter height, for a phrase joined from words on more than one line
+    component - (optional) id of the component or unit the label belongs to
+    part  - (optional) which part of it this is, such as "Coil" or "Switch A"
+
+Since data version 2 there can also be, beside the pages:
+    components: [{"id": "c1", "name": "Gate Relay", "type": "Relay", "unit": "u1",
+                  "location": "Bottom panel", "aliases": [...], "notes": "..."}, ...]
+    units:      [{"id": "u1", "name": "Bonus Unit", "location": ..., "aliases", "notes"}, ...]
+Only id and name are always there. A unit is an assembly that components are part of; its
+location is also theirs unless they have their own. The name, part and aliases are searchable
+at each label that belongs to one, and are worked out on every save, never stored in `also`.
 """
 
 import base64
@@ -27,6 +37,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as canvaslib
 
 DATA_NAME = "schematic-ocr.json"
+DATA_VERSION = 2  # 1 had no "version", components or units
 
 # For a word read after turning the page r degrees counter-clockwise: the angle to draw its
 # invisible text at on the real page, and which corner of its box is the start of its baseline.
@@ -45,6 +56,16 @@ def frame_size(word):
     x0, y0, x1, y1 = word["box"]
     bw, bh = x1 - x0, y1 - y0
     return (bw, bh) if word["r"] in (0, 180) else (bh, bw)
+
+
+def component_terms(word, entries):
+    """What a word can be searched by because of the component it belongs to.
+    entries: every component and unit by id."""
+    entry = entries.get(word.get("component"))
+    if not entry:
+        return []
+    name, part = entry["name"], word.get("part")
+    return [f"{name} {part}" if part else name, *entry.get("aliases", [])]
 
 
 def _draw_text(c, text, word, dpi, page_h_pt):
@@ -76,7 +97,9 @@ def write_pdf(out_path, pages, dpi, meta):
     """Write the searchable PDF.
 
     pages: [{"jpeg": bytes, "width": px, "height": px, "words": [word, ...]}, ...]
-    meta:  anything else to keep in the attached data (tool version, engine, source file)."""
+    meta:  anything else to keep in the attached data (tool version, engine, source file,
+           components, units)."""
+    entries = {e["id"]: e for e in [*meta.get("components", []), *meta.get("units", [])]}
     rl_config.useA85 = 0  # store the JPEG as plain binary, not ASCII-encoded (smaller, simpler)
     tmp_draw = out_path + ".drawing.tmp"
     tmp_out = out_path + ".tmp"
@@ -88,13 +111,17 @@ def write_pdf(out_path, pages, dpi, meta):
         c.drawImage(ImageReader(io.BytesIO(p["jpeg"])), 0, 0, width=w_pt, height=h_pt)
         for word in p["words"]:
             texts = [word["text"]] + [a for a in word.get("also", []) if a and a != word["text"]]
+            for t in component_terms(word, entries):
+                # Not if it is already there, or one search would hit the same spot twice.
+                if not any(t.casefold() in known.casefold() for known in texts):
+                    texts.append(t)
             for t in texts:
                 if t.strip():
                     _draw_text(c, t, word, dpi, h_pt)
         c.showPage()
     c.save()
 
-    data = dict(meta, dpi=dpi,
+    data = dict(meta, version=DATA_VERSION, dpi=dpi,
                 pages=[{"width": p["width"], "height": p["height"], "words": p["words"]}
                        for p in pages])
     try:
@@ -121,6 +148,10 @@ def read_pdf(path):
                 "schematic-ocr 1.2 or later can be corrected - run schematic-ocr on the original "
                 "scan again to make one.")
         data = json.loads(pdf.attachments[DATA_NAME].get_file().read_bytes())
+        if data.get("version", 1) > DATA_VERSION:
+            raise ValueError(
+                f"{os.path.basename(path)} was saved by a newer version of this program. "
+                "Update schematic-ocr to open it.")
         jpegs = []
         for page in pdf.pages:
             imgs = list((page.get_images() if hasattr(page, "get_images") else page.images).values())

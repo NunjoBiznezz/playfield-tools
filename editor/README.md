@@ -43,6 +43,13 @@ Tests: `pytest`
 - Direction: Text runs in Properties sets which way a label reads; R turns it
 - Finding: Cmd+F looks through the labels' text and look-ups, ignoring case, spaces
   and full stops. Enter goes to the next match, Shift+Enter to the one before
+- Components: a relay, coil, switch or lamp is defined once, with a type, unit,
+  machine location, other names and notes. Select labels and press K, or type a
+  name under Belongs to in Properties. Part says which bit a label is, such as
+  Coil or Switch A. The Components panel lists them by type or by unit with every
+  place each appears; click one to go there. Giving one the name of another offers
+  to merge them
+- Names, parts and other names are searchable in the saved PDF, in any viewer
 - Right-click a label for the things you can do with it
 - Checking: N goes to the next unchecked label, the unsure and doubtful ones
   first; C marks it checked
@@ -60,6 +67,10 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `main_window.py` | Menus, toolbar, tabs, open and close |
 | `pdf_view.py` | The page canvas: drawing, zoom, pan |
 | `labels.py` | The labels in the PDF, and saving them |
+| `catalog.py` | What components and units are |
+| `components.py` | Every change to them, each one undo step |
+| `component_panel.py` | The Components panel and New Component |
+| `fields.py` | Form fields the panels share |
 | `find.py` | The Find bar, and what counts as a match |
 | `ocr.py` | Running schematic-ocr on a scan |
 | `panels.py` | The panels around the canvas |

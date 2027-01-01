@@ -37,6 +37,7 @@ LABEL_COLOURS = {
 }
 SELECTED_COLOUR = QColor("#c2188f")
 FOUND_COLOUR = QColor(255, 214, 0, 115)
+LINKED_COLOUR = QColor(0, 170, 190, 90)
 
 
 class PageItem(QGraphicsItem):
@@ -104,6 +105,7 @@ class LabelItem(QGraphicsItem):
         super().__init__()
         self.label = label
         self.found = False  # matches what is being looked for
+        self.linked = False  # belongs to the component being shown
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.refresh()
         self.setParentItem(page_item)  # last: this puts it in the scene
@@ -139,8 +141,9 @@ class LabelItem(QGraphicsItem):
             # Fade when zoomed out, so the boxes don't hide the drawing.
             zoom = painter.worldTransform().m11()
             colour.setAlphaF(min(1.0, max(0.25, zoom)))
-        if self.found:
-            painter.fillRect(self.rect, FOUND_COLOUR)
+        for marked, fill in ((self.linked, LINKED_COLOUR), (self.found, FOUND_COLOUR)):
+            if marked:
+                painter.fillRect(self.rect, fill)
         pen = QPen(colour, 2.5 if selected else 1)
         pen.setCosmetic(True)
         painter.setPen(pen)
@@ -152,19 +155,24 @@ class LabelItem(QGraphicsItem):
 
 
 class ChangeLabels(QUndoCommand):
-    """Swap in new records for some labels. `changes` is (LabelItem, record) pairs."""
+    """Swap in new records for some labels. `changes` is (LabelItem, record) pairs.
+    `catalog`, if given, replaces the components and units in the same step."""
 
-    def __init__(self, view, text, changes):
+    def __init__(self, view, text, changes, catalog=None):
         super().__init__(text)
+        self.old_catalog = view.label_file.catalog
+        self.new_catalog = catalog or self.old_catalog
         self.view = view
         self.changes = [(item, item.label.word, word) for item, word in changes]
         self.first = True
 
     def redo(self):
+        self.view.label_file.catalog = self.new_catalog
         self._apply([(item, new) for item, _old, new in self.changes], show=not self.first)
         self.first = False
 
     def undo(self):
+        self.view.label_file.catalog = self.old_catalog
         self._apply([(item, old) for item, old, _new in self.changes], show=True)
 
     def _apply(self, changes, show):
@@ -172,7 +180,7 @@ class ChangeLabels(QUndoCommand):
             item.label.word = word
             item.refresh()
         self.view.labels_changed.emit()
-        if show:  # undo and redo go to what they changed
+        if show and changes:  # undo and redo go to what they changed
             self.view.select_items([item for item, _word in changes])
 
 
@@ -445,6 +453,17 @@ class PdfView(QGraphicsView):
             self.set_zoom(READING_ZOOM)
         self.select_items([item])
         self.centerOn(item)
+
+    def mark_linked(self, items, show=False):
+        """Shade the places a component appears. With `show`, go to the first if none of
+        them can be seen."""
+        for item in self.label_items:
+            item.linked = item in items
+        if show and items:
+            shown = self.mapToScene(self.viewport().rect()).boundingRect()
+            if not any(shown.intersects(item.sceneBoundingRect()) for item in items):
+                self.centerOn(next(item for item in self.label_items if item in items))
+        self.viewport().update()
 
     def mark_found(self, items):
         for item in self.label_items:
