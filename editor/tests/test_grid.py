@@ -9,8 +9,8 @@ from schematic_editor.pdf_view import LabelItem
 WIDTH, HEIGHT = 1000, 3000
 
 
-def mark(text, x, y):
-    return SimpleNamespace(text=text, box=(x - 5, y - 5, x + 5, y + 5))
+def mark(text, x, y, on_grid=None):
+    return SimpleNamespace(text=text, box=(x - 5, y - 5, x + 5, y + 5), on_grid=on_grid)
 
 
 def side(numbers, step=120, x=10):
@@ -72,3 +72,43 @@ def test_shown_and_kept_up_to_date(opened):  # noqa: F811
     view.put_items(view.label_items[:3])
     opened._show_position(0, QPointF(300, 590))
     assert opened.position_label.text().startswith("Page 1")
+
+
+def test_marks_have_names():
+    b, row = mark("B", 20 + 260, 10), mark("8", 10, 50 + 120 * 8)
+    stray = mark("5", 10, 2000)
+    grid = Grid([*side(range(1, 8)), row, *top("ACD"), b, stray], WIDTH, HEIGHT)
+    assert (grid.name(b), grid.name(row), grid.name(stray)) == ("Column B", "Row 8", "")
+
+
+def test_marks_that_somebody_pointed_out():
+    # Two are enough, and they need not be at the edge.
+    told = [mark("2", 200, 300, True), mark("8", 200, 900, True)]
+    assert Grid(told, WIDTH, HEIGHT).place(at(500, 600)) == "5"
+    assert Grid(told[:1], WIDTH, HEIGHT).place(at(500, 600)) == ""
+    # And one that they said is none leaves too few.
+    marks = side(range(1, 5))
+    assert Grid(marks, WIDTH, HEIGHT).place(at(500, 290)) == "2"
+    marks[0].on_grid = False
+    assert Grid(marks, WIDTH, HEIGHT).place(at(500, 290)) == ""
+
+
+def test_marking_one_in_properties(opened):  # noqa: F811
+    view, box = opened.view, opened.properties.on_grid
+    for n in (2, 8):
+        view.add_label(0, (100, 100 * n - 5, 110, 100 * n + 5), str(n))
+    two, eight = view.label_items[-2:]
+    view.select_items([view.label_items[0]])
+    assert not box.isVisibleTo(opened.properties)
+    view.select_items([two])
+    assert box.isVisibleTo(opened.properties) and not box.isChecked()
+    box.click()
+    assert "out of step" in opened.properties.summary.text()
+    view.select_items([eight])
+    box.click()
+    assert box.isChecked() and "Grid mark: Row 8" in opened.properties.summary.text()
+    assert not opened.properties.belongs.isVisibleTo(opened.properties)
+    assert view.place_at(0, (300, 495, 310, 505)) == "5"
+    view.undo_stack.undo()
+    assert view.place_at(0, (300, 495, 310, 505)) == "" and not box.isChecked()
+    view.grab()  # draws the outlines

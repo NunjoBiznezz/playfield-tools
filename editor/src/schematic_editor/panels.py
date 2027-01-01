@@ -3,6 +3,7 @@
 from PySide6.QtCore import QPointF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QLabel,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
 from . import components
 from .catalog import PARTS, SYMBOLS, by_name, plain
 from .fields import LinesEdit, PickOrType
+from .grid import mark_number
 from .labels import MAX_ALSO, MAX_TEXT
 from .pdf_view import thumbnail, upright
 
@@ -201,6 +203,11 @@ class PropertiesPanel(QWidget):
         form.addRow(self.reads_as)
         form.addRow("Text runs", self.direction)
         form.addRow(self.check_button)
+        self.on_grid = QCheckBox("Grid mark (edge of the sheet)")
+        self.on_grid.setToolTip(
+            "One of the letters and numbers along the edge that places are given by, as 23 G")
+        self.on_grid.clicked.connect(self._set_on_grid)
+        form.addRow(self.on_grid)
         self.symbol_button = QPushButton("Change to Symbol")
         self.symbol_button.setToolTip("For a drawing, such as a circle, that was read as text")
         menu = QMenu(self.symbol_button)
@@ -239,7 +246,13 @@ class PropertiesPanel(QWidget):
             form.setRowVisible(box, drawn)
         for box in (self.text, self.also, self.direction, self.check_button):
             form.setRowVisible(box, not drawn)
-        form.setRowVisible(self.symbol_button, bool(items) and not drawn)
+        grid = self._view.grid_mark(self._item) if label else ""
+        marks_grid = bool(grid or (label and label.on_grid))
+        form.setRowVisible(self.on_grid, bool(label and mark_number(label.text)))
+        self.on_grid.setChecked(marks_grid)
+        for box in (self.also, self.belongs, self.part):  # it is no component
+            form.setRowVisible(box, not marks_grid and not (drawn and box is self.also))
+        form.setRowVisible(self.symbol_button, bool(items) and not drawn and not marks_grid)
         self.symbol.setCurrentIndex(self.symbol.findData(kinds.pop()) if len(kinds) == 1 else -1)
         self.preview.show_item(self._view, self._item)
         form.setRowVisible(self.preview, self._item is not None)
@@ -274,7 +287,12 @@ class PropertiesPanel(QWidget):
                 else "Nothing selected"
             )
         place = self._view.place_of(self._item) if self._item else ""
-        if place:
+        if grid:
+            self.summary.setText(f"Grid mark: {grid}. {self.summary.text()}")
+        elif marks_grid:
+            self.summary.setText(
+                "Grid mark, but it is out of step with the others. Is the text right?")
+        elif place:
             self.summary.setText(f"{self.summary.text().rstrip('.')}. At {place}")
 
         self._show_link(items)
@@ -348,6 +366,10 @@ class PropertiesPanel(QWidget):
             self.refresh()
         else:
             self._view.edit_label(self._item, text, also)
+
+    def _set_on_grid(self, yes):
+        self.commit()
+        self._view.set_on_grid(self._item, yes)
 
     def _make_symbol(self, kind):
         self.commit()

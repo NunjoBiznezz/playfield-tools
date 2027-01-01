@@ -49,6 +49,7 @@ LABEL_COLOURS = {
     "checked": QColor("#2457c5"),
     "symbol": QColor("#8a4fd0"),
 }
+GRID_COLOUR = QColor("#7a4a1e")
 SELECTED_COLOUR = QColor("#c2188f")
 FOUND_COLOUR = QColor(255, 214, 0, 115)
 LINKED_COLOUR = QColor(0, 170, 190, 90)
@@ -182,6 +183,9 @@ class LabelItem(QGraphicsItem):
     def paint(self, painter, option, widget=None):
         selected = self.isSelected()
         colour = QColor(SELECTED_COLOUR if selected else LABEL_COLOURS[self.label.state])
+        view = widget.parent() if widget else None
+        if not selected and isinstance(view, PdfView) and view.grid_mark(self):
+            colour = QColor(GRID_COLOUR)
         if not selected:
             # Fade when zoomed out, so the boxes don't hide the drawing.
             zoom = painter.worldTransform().m11()
@@ -449,12 +453,21 @@ class PdfView(QGraphicsView):
 
     def place_at(self, number, box):
         """The same for a box in points on a page."""
-        if self.label_file is None:
-            return ""
+        return self._grid(number).place(box) if self.label_file else ""
+
+    def grid_mark(self, item):
+        """Column B or Row 8 for a label along the edge that marks the sheet's grid, or ""."""
+        return self._grid(item.parentItem().number).name(item.label)
+
+    def set_on_grid(self, item, yes):
+        text = "Mark as Grid Mark" if yes else "Mark as Not a Grid Mark"
+        self.undo_stack.push(ChangeLabels(self, text, [(item, item.label.marking_grid(yes))]))
+
+    def _grid(self, number):
         if number not in self._grids:
             labels, size = self.label_file.pages[number], self.pages[number].size
             self._grids[number] = Grid(labels, size.width(), size.height())
-        return self._grids[number].place(box)
+        return self._grids[number]
 
     def put_items(self, items):
         """Make `items` the labels on show and the ones that will be saved."""
