@@ -38,7 +38,7 @@ from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
 from .pdf_view import PdfView
 from .suggest import suggest
 from .suggest_dialog import SuggestDialog, page_picture
-from .symbol_search import Search, SymbolReview
+from .symbol_search import Search, SymbolReview, in_lettering
 
 MAX_RECENT = 10
 LAYOUT_VERSION = 2  # raise when docks or toolbars change
@@ -805,6 +805,12 @@ class MainWindow(QMainWindow):
         menu.addAction(self.delete_action)
         if self.similar_action.isEnabled():
             menu.insertAction(self.check_action, self.similar_action)
+        view = self.view
+        if any(not item.label.symbol for item in view.selected_items()):
+            kinds = QMenu("Change to Symbol", menu)
+            for kind, title in SYMBOLS.items():
+                kinds.addAction(title, lambda kind=kind: (self._commit(), view.make_symbols(kind)))
+            menu.insertMenu(self.delete_action, kinds)
         return menu
 
     # --- symbols ---------------------------------------------------------
@@ -858,6 +864,9 @@ class MainWindow(QMainWindow):
             return
         if search.view not in (self.tabs.widget(i) for i in range(self.tabs.count())):
             return  # closed meanwhile
+        if search.kind == "contact":  # a little circle, and so is the O in any name
+            labels = search.view.label_file.pages[search.page]
+            search.found = [find for find in search.found if not in_lettering(find[0], labels)]
         if not search.found:
             self.statusBar().showMessage("No others like it were found", 8000)
             return

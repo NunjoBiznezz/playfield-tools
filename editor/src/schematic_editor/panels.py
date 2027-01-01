@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QListView,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -87,12 +88,14 @@ class Preview(QWidget):
     """What is selected, close up and turned to read the right way up."""
 
     MARGIN = 0.25  # of the height of the lettering, shown round it
+    ROUND_CONTACT = 1.2  # more for a wiper contact, to show what is printed beside it
     LARGEST = 6  # times actual size; the scan has no more to show
 
     def __init__(self):
         super().__init__()
         self.setFixedHeight(110)
         self._of = None  # document, page number, box, rotation
+        self._margin = self.MARGIN
         self._picture = self._drawn = None
 
     def show_item(self, view, item):
@@ -100,17 +103,18 @@ class Preview(QWidget):
         if item is not None:
             label = item.label
             self._of = view.document, item.parentItem().number, tuple(label.box), label.rotation
+            self._margin = self.ROUND_CONTACT if label.symbol == "contact" else self.MARGIN
         self.update()
 
     def picture(self):
         """Drawn for the size and the screen that this is on, and kept until either changes."""
         ratio = self.devicePixelRatioF()
-        wanted = (self._of, self.width(), ratio)
+        wanted = (self._of, self._margin, self.width(), ratio)
         if wanted != self._drawn:
             document, page, (x0, y0, x1, y1), rotation = self._of
             sideways = rotation in (90, 270)
             high = x1 - x0 if sideways else y1 - y0
-            pad = high * self.MARGIN
+            pad = high * self._margin
             box = (x0 - pad, y0 - pad, x1 + pad, y1 + pad)
             across, down = box[2] - box[0], box[3] - box[1]
             if sideways:
@@ -180,6 +184,11 @@ class PropertiesPanel(QWidget):
         self.number.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form.addRow("Shows", self.symbol)
         form.addRow("Coil number", self.number)
+        self.mark = QLineEdit(maxLength=MAX_TEXT)
+        self.mark.setPlaceholderText("None")
+        self.mark.editingFinished.connect(self.commit)
+        self.mark.returnPressed.connect(lambda: self._view and self._view.setFocus())
+        form.addRow("Label", self.mark)
         form.addRow(self.similar_button)
         self.suggest_button = QPushButton("Suggest Components...")
         self.suggest_button.setToolTip("Work out what the symbols belong to from their labels")
@@ -192,6 +201,13 @@ class PropertiesPanel(QWidget):
         form.addRow(self.reads_as)
         form.addRow("Text runs", self.direction)
         form.addRow(self.check_button)
+        self.symbol_button = QPushButton("Change to Symbol")
+        self.symbol_button.setToolTip("For a drawing, such as a circle, that was read as text")
+        menu = QMenu(self.symbol_button)
+        for kind, title in SYMBOLS.items():
+            menu.addAction(title, lambda kind=kind: self._make_symbol(kind))
+        self.symbol_button.setMenu(menu)
+        form.addRow(self.symbol_button)
         self.belongs = PickOrType("Component or unit")
         self.part = PickOrType("Coil, Switch A, ...")
         for box in (self.belongs, self.part):
@@ -223,6 +239,7 @@ class PropertiesPanel(QWidget):
             form.setRowVisible(box, drawn)
         for box in (self.text, self.also, self.direction, self.check_button):
             form.setRowVisible(box, not drawn)
+        form.setRowVisible(self.symbol_button, bool(items) and not drawn)
         self.symbol.setCurrentIndex(self.symbol.findData(kinds.pop()) if len(kinds) == 1 else -1)
         self.preview.show_item(self._view, self._item)
         form.setRowVisible(self.preview, self._item is not None)
@@ -231,6 +248,8 @@ class PropertiesPanel(QWidget):
         if printed and not number:
             number = f"Can't make it out from \u201c{printed}\u201d. Correct that label"
         self.number.setText(number or "No label in the box")
+        form.setRowVisible(self.mark, bool(label and drawn and label.symbol != "coil"))
+        self.mark.setText(label.mark if label else "")
         readings = self._view.label_file.glossary.expand(label.text) if label else []
         self.reads_as.setText("Also found as: " + ", ".join(readings))
         self.reads_as.setVisible(bool(readings))
@@ -304,9 +323,14 @@ class PropertiesPanel(QWidget):
             self.refresh()  # to show its name as it is written
 
     def _commit_text(self):
-        if self._item is None or self._item.label.symbol:
+        if self._item is None:
             return
         label = self._item.label
+        if label.symbol:
+            mark = self.mark.text().strip()
+            if mark != label.mark:
+                self._view.set_mark(self._item, mark)
+            return
         # Compare with what was shown first, so just leaving a box changes nothing.
         typed = (self.text.text(), self.also.toPlainText())
         if typed == (label.text, "\n".join(label.also)):
@@ -324,6 +348,10 @@ class PropertiesPanel(QWidget):
             self.refresh()
         else:
             self._view.edit_label(self._item, text, also)
+
+    def _make_symbol(self, kind):
+        self.commit()
+        self._view.make_symbols(kind)
 
     def _set_symbol(self, index):
         self.commit()

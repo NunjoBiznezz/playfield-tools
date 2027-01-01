@@ -17,6 +17,8 @@ SYMBOLS = {
     "coil": "Coil",
     "switch-open": "Switch, normally open",
     "switch-closed": "Switch, normally closed",
+    # One of the copper contacts on the board of a stepper unit that its wiper passes over.
+    "contact": "Wiper contact",
     "lamp": "Lamp",
     "motor": "Motor",
     "fuse": "Fuse",

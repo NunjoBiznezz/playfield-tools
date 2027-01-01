@@ -353,7 +353,7 @@ class ComponentsPanel(QWidget):
             what = item.label.text
             if item.label.symbol:
                 what = f"{SYMBOLS.get(item.label.symbol, 'Symbol').lower()} symbol"
-                what = self._view.coil_number(item)[0] or what
+                what = self._view.coil_number(item)[0] or item.label.mark or what
             text = f"{part}: {what}" if part else what
             if place := self._view.place_of(item):
                 text = f"{text} @ {place}"
