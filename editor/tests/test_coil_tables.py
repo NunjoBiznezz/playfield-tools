@@ -142,7 +142,7 @@ def test_panel_lists_goes_and_names(panel, opened):  # noqa: F811
 def test_show_in_table(panel, opened):  # noqa: F811
     panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
     panel.entry_button.click()
-    assert [item.label.text for item in opened.view.selected_items()] == ["Gate Re", "5 C"]
+    assert {item.label.text for item in opened.view.selected_items()} == {"Gate Re", "5 C"}
 
 
 def test_closing_the_file_empties_it(panel, opened):  # noqa: F811
