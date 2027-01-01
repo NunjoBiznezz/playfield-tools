@@ -123,7 +123,10 @@ class PropertiesPanel(QWidget):
         self.similar_button = QPushButton("Find Similar...")
         self.similar_button.setToolTip("Look for the other symbols on the page like this one")
         self.similar_button.clicked.connect(lambda: self.similar_wanted.emit())
+        self.number = QLabel(wordWrap=True)
+        self.number.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form.addRow("Shows", self.symbol)
+        form.addRow("Coil number", self.number)
         form.addRow(self.similar_button)
         self.suggest_button = QPushButton("Suggest Components...")
         self.suggest_button.setToolTip("Work out what the symbols belong to from their labels")
@@ -168,8 +171,13 @@ class PropertiesPanel(QWidget):
         for box in (self.text, self.also, self.direction, self.check_button):
             form.setRowVisible(box, not drawn)
         self.symbol.setCurrentIndex(self.symbol.findData(kinds.pop()) if len(kinds) == 1 else -1)
+        number, printed = self._view.coil_number(self._item) if label else ("", "")
+        form.setRowVisible(self.number, bool(label and label.symbol == "coil"))
+        if printed and not number:
+            number = f"Can't make it out from \u201c{printed}\u201d. Correct that label"
+        self.number.setText(number or "No label in the box")
         readings = self._view.label_file.glossary.expand(label.text) if label else []
-        self.reads_as.setText("And from the glossary: " + ", ".join(readings))
+        self.reads_as.setText("Also found as: " + ", ".join(readings))
         self.reads_as.setVisible(bool(readings))
         self.text.setEnabled(label is not None)
         self.also.setEnabled(label is not None)

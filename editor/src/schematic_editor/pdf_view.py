@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from .catalog import SYMBOLS
 from .grid import Grid
 from .labels import MAX_TEXT
+from .suggest import coil_number_in
 
 PAGE_GAP = 18  # points between pages
 BASE_PIXELS = 2000  # long edge of the whole-page image
@@ -261,7 +262,9 @@ class PdfView(QGraphicsView):
         self._resume = 0  # where next_to_check goes on from after a delete
         self.label_items = []  # in the order they are saved
         self._grids = {}  # by page number, until the labels change
+        self._numbers = {}  # of coils, by label, also until then
         self.labels_changed.connect(self._grids.clear)
+        self.labels_changed.connect(self._numbers.clear)
 
         self.setScene(QGraphicsScene(self))
         # Without this Qt keeps an index of where items are. On a Mac, new labels could be
@@ -406,6 +409,16 @@ class PdfView(QGraphicsView):
         """Where on the schematic's own grid a label is, as 23 G, or ""."""
         page = item.parentItem()
         return self.place_at(page.number, item.label.box)
+
+    def coil_number(self, item):
+        """(the number printed in a coil, such as M-29-1100, what is printed as it was read).
+        Both "" if nothing is, or it is no coil."""
+        if item.label.symbol != "coil":
+            return "", ""
+        if item.label not in self._numbers:
+            labels = self.label_file.pages[item.parentItem().number]
+            self._numbers[item.label] = coil_number_in(item.label.box, labels)
+        return self._numbers[item.label]
 
     def place_at(self, number, box):
         """The same for a box in points on a page."""

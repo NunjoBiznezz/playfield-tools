@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from types import SimpleNamespace
 
-from schematic_ocr.glossary import WILLIAMS, Glossary, letters
+from schematic_ocr.glossary import WILLIAMS, Glossary, coil_number, letters
 
 from .catalog import SYMBOLS, guess_type, plain, suggest_name
 
@@ -23,6 +23,7 @@ TOUCH = 5  # a name may run into the box drawn round its symbol
 ALIKE = 0.84  # names as alike as this are one name, misread
 
 
+NAME_PART = 0.4  # of a box, from the top, where lettering is a name and not the coil's number
 OFTEN = 3  # a name read this many times is taken to be right
 
 # A wire color by the look of it, even if misread: B-, 8-Y, GREY-0
@@ -63,6 +64,27 @@ def _around(boxes):
 def _inside(box, other):
     x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     return other[0] <= x <= other[2] and other[1] <= y <= other[3]
+
+
+def _is_name_in(label, box):
+    """Whether a label in the box of a symbol is its name, taken in when that was drawn."""
+    middle = (label.box[1] + label.box[3]) / 2
+    return middle < box[1] + NAME_PART * (box[3] - box[1]) and not coil_number(label.text)
+
+
+def coil_number_in(box, labels):
+    """(the number printed in the box of a coil, what is printed there as it was read).
+    The number is "" if that can't be made out."""
+    inside = [
+        label for label in labels if not label.symbol and _inside(label.box, box)
+        and not _is_name_in(label, box)
+    ]
+    inside.sort(key=lambda label: label.box[0])
+    for label in inside:
+        if number := coil_number(label.text):
+            return number, label.text
+    printed = " ".join(label.text for label in inside)  # often read as M, 29 and 1100
+    return coil_number(printed), printed
 
 
 def lines(labels):
@@ -165,15 +187,22 @@ def suggest(items, catalog, glossary):
     page. `items` is everything on the page, with a `.label`."""
     symbols = [item for item in items if item.label.symbol]
     boxes = [item.label.box for item in symbols]
+
+    def may_name(label):
+        """Not a coil's number, or anything else printed in a symbol but its name."""
+        return not coil_number(label.text) and all(
+            _is_name_in(label, box) for box in boxes if _inside(label.box, box)
+        )
+
     words = [
         item.label for item in items
         if not item.label.symbol and item.label.rotation == 0
-        and not any(_inside(item.label.box, box) for box in boxes)
+        and may_name(item.label)
     ]
     colors = glossary if glossary.colors else Glossary(WILLIAMS)
     all_lines = [
         line for line in lines([label for label in words if not colors.is_wire(label.text)])
-        if not WIRE.fullmatch(line.text)
+        if not WIRE.fullmatch(line.text) and not coil_number(line.text)
     ]
     count = Counter(letters(line.text) for line in all_lines if RELAY.search(line.text))
     repeated = {name for name, times in count.items() if times > 1}
@@ -181,7 +210,10 @@ def suggest(items, catalog, glossary):
     for item in symbols:
         if item.label.word.get("component"):
             continue
-        above = name_above(item.label.box, all_lines, repeated)
+        x0, y0, x1, y1 = item.label.box
+        # Where the box takes in the name too, the symbol begins below that.
+        y0 = max([y0, *(line.box[3] for line in all_lines if _inside(line.box, item.label.box))])
+        above = name_above((x0, y0, x1, y1), all_lines, repeated)
         printed = " ".join(line.text for line in above)
         if sum(c.isalpha() for c in letters(printed)) < 3:
             continue

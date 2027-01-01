@@ -7,9 +7,9 @@ from test_editing import opened  # noqa: F401  (a fixture)
 from schematic_editor import components
 from schematic_editor.catalog import Catalog, in_words
 from schematic_editor.labels import Label
-from schematic_editor.suggest import suggest
+from schematic_editor.suggest import coil_number_in, suggest
 from schematic_editor.suggest_dialog import NAME, NOTE, SuggestDialog
-from schematic_ocr.glossary import WILLIAMS, Glossary
+from schematic_ocr.glossary import WILLIAMS, Glossary, coil_number
 from schematic_ocr.pdfdata import read_pdf
 
 CHECKED, UNCHECKED = Qt.CheckState.Checked, Qt.CheckState.Unchecked
@@ -151,3 +151,52 @@ def test_correcting_in_the_dialog(opened):  # noqa: F811
     assert group.text(NOTE) == "New unit"
     components.assign(view, dialog.chosen())
     assert [e["name"] for e in view.label_file.catalog.units.values()] == ["Slam Unit"]
+
+
+def test_coil_numbers():
+    for printed in ("M 29 1100", "M-29-1100", " M-29 1100."):
+        assert coil_number(printed) == "M-29-1100"
+    assert coil_number("FL 28 375 28 400") == "FL-28-375/28-400"
+    assert coil_number("A2-23-750") == "A2-23-750"
+    for other in ("BLU-Y", "GATE RE.", "No. 1 10 100 PT", "15 AMP", "23 G", "0210s00"):
+        assert coil_number(other) == ""
+    assert Glossary().expand("M 29 1100") == ["M-29-1100"] and not Glossary().expand("M-29-1100")
+
+
+def test_box_round_the_name_and_the_coil():
+    # 25¢ RE. above, M 29 1100 below, and all of it in the box; the next coil is just under it.
+    def coil(y, name, *number):
+        big = symbol("coil", 100, y).label.word | {"box": [100, y, 160, y + 28]}
+        return [SimpleNamespace(label=Label(big, 1)), label(name, 115, y + 1, 40), *number]
+    items = [
+        *coil(100, "25c RE.", label("M 29 1100", 105, 118, 50)),
+        *coil(130, "10c RE.", *(label(t, 105 + 17 * n, 148, 15)
+                                for n, t in enumerate(("M", "29", "1000")))),
+    ]
+    assert names(items) == [("25c Relay", "Coil", True), ("10c Relay", "Coil", True)]
+    labels = [item.label for item in items]
+    assert coil_number_in(items[0].label.box, labels)[0] == "M-29-1100"
+    assert coil_number_in(items[3].label.box, labels)[0] == "M-29-1000"
+
+
+def test_number_of_the_coil_above_is_not_a_name():
+    assert names([
+        label("Z 27 1000", 100, 90), label("REPLAY RE.", 100, 100), symbol("coil", 110, 110),
+    ]) == [("Replay Relay", "Coil", True)]
+
+
+def test_coil_number_is_shown_and_follows_its_label(opened):  # noqa: F811
+    view = opened.view
+    view.add_symbols([view.label_file.new_symbol(0, (300, 300, 380, 330), "coil")], [0], select=True)
+    assert opened.properties.number.text() == "No label in the box"
+    coil = view.selected_items()[0]
+    view.add_label(0, (305, 318, 375, 328), "8 29 1100")
+    view.select_items([coil])
+    assert "Can't make it out" in opened.properties.number.text()
+    text = next(item for item in view.label_items if item.label.text == "8 29 1100")
+    view.edit_label(text, "M 29 1100", [])
+    view.select_items([coil])
+    assert opened.properties.number.text() == "M-29-1100"
+    components.assign(view, [("25c Relay", "Relay", [(coil, "Coil")])])
+    row = opened.components._rows[coil.label.word["component"]]
+    assert row.child(0).text(0) == "Coil: M-29-1100"
