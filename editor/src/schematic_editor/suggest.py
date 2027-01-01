@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from schematic_ocr.glossary import WILLIAMS, Glossary, coil_number, letters
 
-from .catalog import SYMBOLS, guess_type, plain, suggest_name
+from .catalog import SYMBOLS, guess_type, plain, sounds_like_unit, suggest_name
 
 # In points. Lettering is about 7 high on a scan at full size.
 ABOVE = 16  # the most space between a symbol and its name
@@ -24,6 +24,11 @@ ALIKE = 0.84  # names as alike as this are one name, misread
 
 
 NAME_PART = 0.4  # of a box, from the top, where lettering is a name and not the coil's number
+NEXT = 38  # from one wiper contact to the next in a row, with one missing between
+LEVEL = 4  # how far it may be out of line
+UNEVEN = 0.3  # of the usual space
+ROW = 4  # the fewest that are taken to be a row
+BESIDE = 24  # from a row to the name of its unit
 OFTEN = 3  # a name read this many times is taken to be right
 
 # A wire color by the look of it, even if misread: B-, 8-Y, GREY-0
@@ -174,6 +179,96 @@ def _settle(names, sure, known):
     return settled
 
 
+def rows(items):
+    """Wiper contacts in the rows, or columns, that they are drawn in. Two columns side by
+    side also make many short rows, so each contact goes with the longest it is part of."""
+    middles = {
+        id(item): ((item.label.box[0] + item.label.box[2]) / 2,
+               (item.label.box[1] + item.label.box[3]) / 2) for item in items
+    }
+    found = []
+    for along in (0, 1):
+        left = sorted(items, key=lambda item: middles[id(item)][along])
+        while left:
+            row = [left.pop(0)]
+            for item in list(left):
+                last, this = middles[id(row[-1])], middles[id(item)]
+                if (this[along] - last[along] < NEXT
+                        and abs(this[1 - along] - last[1 - along]) < LEVEL):
+                    row.append(item)
+                    left.remove(item)
+            found.append(row)
+    result, taken = [], set()
+    for row in sorted(found, key=len, reverse=True):
+        row = [item for item in row if id(item) not in taken]
+        if len(row) >= ROW:
+            taken.update(id(item) for item in row)
+            result += [part for part in _apart(row) if len(part) >= ROW]
+    return result
+
+
+def _spacing(row):
+    """The space from each contact to the next, and what is usual."""
+    boxes = [item.label.box for item in row]
+    along = 0 if boxes[-1][0] - boxes[0][0] > abs(boxes[-1][1] - boxes[0][1]) else 1
+    at = [(box[along] + box[along + 2]) / 2 for box in boxes]
+    steps = [b - a for a, b in zip(at, at[1:])]
+    usual = sorted(steps)[len(steps) // 2]
+    # With many missing, most of the spaces are double ones.
+    if any(_uneven(step, usual) for step in steps) and not any(
+        _uneven(step, min(steps)) for step in steps
+    ):
+        usual = min(steps)
+    return steps, usual
+
+
+def _uneven(step, usual):
+    return abs(step / usual - round(step / usual)) > UNEVEN
+
+
+def _apart(row):
+    """Two units can be drawn end to end. Contacts are evenly spaced, so a gap that isn't a
+    whole number of spaces is where one ends."""
+    steps, usual = _spacing(row)
+    parts = [[row[0]]]
+    for step, item in zip(steps, row[1:]):
+        if _uneven(step, usual):
+            parts.append([])
+        parts[-1].append(item)
+    return parts
+
+
+def _numbered(row, wanted):
+    """[(number, contact)] for the `wanted` ones of a row, counted from its left or top. One
+    that was not marked leaves its number out, so that it can be added later."""
+    steps, usual = _spacing(row)
+    numbers = [1]
+    for step in steps:
+        numbers.append(numbers[-1] + max(1, round(step / usual)))
+    return [(n, item) for n, item in zip(numbers, row)
+            if any(item is one for one in wanted)]
+
+
+def _unit_beside(row, labels, glossary):
+    """The label naming the unit that a row of wiper contacts is on, or None."""
+    box = _around([item.label.box for item in row])
+    sideways = box[3] - box[1] > box[2] - box[0]
+    best = None
+    for label in labels:
+        across, down = _gap(box, label.box), _gap(box[1:] + box[:1], label.box[1:] + label.box[:1])
+        space = max(across, 0) + max(down, 0)
+        if space > BESIDE or not any(
+            sounds_like_unit(text) for text in (label.text, *glossary.expand(label.text))
+        ):
+            continue
+        # Usually it runs along the row; now and then it is at the end.
+        along = (label.rotation in (90, 270)) == sideways
+        rank = (not along, space)
+        if best is None or rank < best[0]:
+            best = rank, label
+    return best and best[1]
+
+
 def part_letters():
     """A, B, ... Z, AA, AB, ..."""
     alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -208,7 +303,7 @@ def suggest(items, catalog, glossary):
     repeated = {name for name, times in count.items() if times > 1}
     read = []
     for item in symbols:
-        if item.label.word.get("component"):
+        if item.label.word.get("component") or item.label.symbol == "contact":
             continue
         x0, y0, x1, y1 = item.label.box
         # Where the box takes in the name too, the symbol begins below that.
@@ -232,7 +327,18 @@ def suggest(items, catalog, glossary):
     names = Counter()
     for item, name, *_rest in read:
         names[name] += 3 if item.label.symbol == "coil" else 1
-    good = {name for _, name, _, _, sure in read if sure}
+    lettering = [item.label for item in items if not item.label.symbol]
+    banks = []  # the same for rows of wiper contacts
+    for row in rows([item for item in symbols if item.label.symbol == "contact"]):
+        label = _unit_beside(row, lettering, glossary)
+        loose = [item for item in row if not item.label.word.get("component")]
+        if label and loose:
+            id = label.word.get("component")
+            known_name = catalog.entries[id]["name"] if id in catalog.entries else ""
+            name = known_name or suggest_name(label, glossary.expand(label.text))
+            banks.append((_numbered(row, loose), name, label.text, label.box, bool(known_name) or label.checked))
+            names[name] += 1
+    good = {name for _, name, _, _, sure in [*read, *banks] if sure}
     settled = _settle(names, good, known)
     used = {
         (plain(catalog.entries[word["component"]]["name"]), word.get("part", "").casefold())
@@ -240,9 +346,9 @@ def suggest(items, catalog, glossary):
         if word.get("component") in catalog.entries
     }
     # Lettering nobody has checked will do if it says the same in several places.
-    times = Counter(settled[name] for _, name, *_rest in read)
+    times = Counter(settled[name] for _, name, *_rest in [*read, *banks])
     good = {settled[name] for name in good}
-    good |= {name for name, count in times.items() if count >= OFTEN and guess_type(name)}
+    good |= {name for name, count in times.items() if count >= OFTEN and (guess_type(name) or sounds_like_unit(name))}
     result = []
     read.sort(key=lambda entry: (entry[0].label.box[1], entry[0].label.box[0]))
     for item, name, printed, box, sure in read:
@@ -250,6 +356,15 @@ def suggest(items, catalog, glossary):
         part = _part(item.label.symbol, name, used)
         used.add((plain(name), part.casefold()))
         result.append(Suggestion(item, name, part, printed, box, name in good))
+    banks.sort(key=lambda bank: bank[0][0][1].label.box[1])
+    for row, name, printed, box, _sure in banks:
+        name = settled[name]
+        taken = {part for owner, part in used if owner == plain(name)}
+        bank = next(letter for letter in part_letters() if f"contact {letter}1".lower() not in taken)
+        for n, item in row:
+            part = f"Contact {bank}{n}"
+            used.add((plain(name), part.casefold()))
+            result.append(Suggestion(item, name, part, printed, box, name in good))
     return result
 
 

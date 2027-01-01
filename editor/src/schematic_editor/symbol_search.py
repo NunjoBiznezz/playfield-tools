@@ -46,6 +46,18 @@ def search(image, samples, kind, known):
     ]
 
 
+def in_lettering(box, labels):
+    """Whether a find, in pixels, is part of a label. Not if that is a single character that
+    nobody has checked: OCR often takes a drawn circle for an O."""
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    for label in labels:
+        x0, y0, x1, y1 = label.word["box"]
+        if not label.symbol and x0 <= x <= x1 and y0 <= y <= y1:
+            if label.checked or sum(c.isalnum() for c in label.text) > 1:
+                return True
+    return False
+
+
 class Search(QThread):
     """A search in the background. `found` or `problem` is there once it has finished."""
 
@@ -53,6 +65,7 @@ class Search(QThread):
         super().__init__(parent)
         self.view, self.page, self.image = view, page, image
         self._ask = (samples, kind, known)
+        self.kind = kind
         self.found, self.problem = [], ""
 
     def run(self):

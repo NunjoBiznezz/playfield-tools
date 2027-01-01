@@ -112,7 +112,7 @@ def test_choosing_from_the_real_menu(opened, popups):
     drag(opened.view, (300, 200), (330, 220))
     menu, = opened.app_popups()
     QTest.mouseClick(menu, Qt.MouseButton.LeftButton,
-                     pos=menu.actionGeometry(menu.actions()[3]).center())
+                     pos=menu.actionGeometry(menu.actions()[4]).center())
     QTest.qWait(30)
     assert [item.label.symbol for item in symbols(opened)] == ["lamp"]
 

@@ -55,7 +55,7 @@ class SuggestDialog(QDialog):
         self.resize(820, 680)
         self.catalog = catalog
         intro = QLabel(
-            "Each symbol was named by the lettering just above it. Ticked ones are added. "
+            "Each symbol was named by the lettering just above or beside it. Ticked ones are added. "
             "Double-click a name or a part to correct it; two names made the same become one "
             "component. Names that are not ticked are from labels nobody has checked yet.",
             wordWrap=True,

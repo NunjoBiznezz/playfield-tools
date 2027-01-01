@@ -38,7 +38,7 @@ from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
 from .pdf_view import PdfView
 from .suggest import suggest
 from .suggest_dialog import SuggestDialog, page_picture
-from .symbol_search import Search, SymbolReview
+from .symbol_search import Search, SymbolReview, in_lettering
 
 MAX_RECENT = 10
 LAYOUT_VERSION = 2  # raise when docks or toolbars change
@@ -858,6 +858,9 @@ class MainWindow(QMainWindow):
             return
         if search.view not in (self.tabs.widget(i) for i in range(self.tabs.count())):
             return  # closed meanwhile
+        if search.kind == "contact":  # a little circle, and so is the O in any name
+            labels = search.view.label_file.pages[search.page]
+            search.found = [find for find in search.found if not in_lettering(find[0], labels)]
         if not search.found:
             self.statusBar().showMessage("No others like it were found", 8000)
             return

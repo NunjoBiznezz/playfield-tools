@@ -9,6 +9,7 @@ from schematic_editor.catalog import Catalog, in_words
 from schematic_editor.labels import Label
 from schematic_editor.suggest import coil_number_in, suggest
 from schematic_editor.suggest_dialog import NAME, NOTE, SuggestDialog
+from schematic_editor.symbol_search import in_lettering
 from schematic_ocr.glossary import WILLIAMS, Glossary, coil_number
 from schematic_ocr.pdfdata import read_pdf
 
@@ -200,3 +201,50 @@ def test_coil_number_is_shown_and_follows_its_label(opened):  # noqa: F811
     components.assign(view, [("25c Relay", "Relay", [(coil, "Coil")])])
     row = opened.components._rows[coil.label.word["component"]]
     assert row.child(0).text(0) == "Coil: M-29-1100"
+
+
+def contacts(places):
+    return [label("", x - 3, y - 4, 6, symbol="contact") for x, y in places]
+
+
+def test_wiper_contacts_belong_to_the_unit_beside_them():
+    row = [(100 + 16 * n, 100) for n in range(10) if n != 4]  # one was missed
+    found = names([label("BALL COUNT UNIT", 130, 80, 80), label("RESET RE.", 100, 85),
+                   *contacts(row)])
+    assert [part for _, part, _ in found] == [f"Contact A{n}" for n in (1, 2, 3, 4, 6, 7, 8, 9, 10)]
+    assert {name for name, _, _ in found} == {"Ball Count Unit"}
+
+
+def test_columns_side_by_side_and_end_to_end():
+    def down(x, y):
+        return contacts([(x, y + 10 * n) for n in range(8)])
+    def unit(text, x, y):
+        return label(text, x, y, 8, r=90, h=8)
+    for item in (names_ := [unit("No. MATCH UNIT", 112, 105), unit("ADVANCE UNIT", 128, 105),
+                            unit("BALL COUNT UNIT", 112, 190)]):
+        x0, y0, x1, _ = item.label.word["box"]
+        item.label.word["box"] = [x0, y0, x1, y0 + 55]
+    # The second column is 16 from the first, and the third begins 15 below the first.
+    found = names([*names_, *down(105, 100), *down(140, 100), *down(105, 185)])
+    count = {(name, part[:9]): 0 for name, part, _ in found}
+    for name, part, _ in found:
+        count[name, part[:9]] += 1
+    assert count == {("No. Match Unit", "Contact A"): 8, ("Advance Unit", "Contact A"): 8,
+                     ("Ball Count Unit", "Contact A"): 8}
+
+
+def test_second_row_of_a_unit_and_stray_circles():
+    rows = [(100 + 16 * n, y) for y in (100, 300) for n in range(5)]
+    found = names([
+        label("ADVANCE UNIT", 110, 85), label("ADVANCE UNIT", 110, 285),
+        *contacts([*rows, (400, 92), (420, 92)]),
+    ])
+    assert sorted({part[:9] for _, part, _ in found}) == ["Contact A", "Contact B"]
+    assert len(found) == 10
+
+
+def test_an_o_in_a_name_is_no_contact():
+    box = (110, 101, 116, 107)
+    assert in_lettering(box, [label("DOOR", 100, 100, 30, ok=False).label])
+    assert not in_lettering(box, [label("O", 108, 100, 10, ok=False).label])
+    assert not in_lettering(box, [label("DOOR", 200, 100).label])
