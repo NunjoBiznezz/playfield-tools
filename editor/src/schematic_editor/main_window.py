@@ -1006,8 +1006,9 @@ class MainWindow(QMainWindow):
         self.zoom_label.setText(f"{zoom:.0%}")
 
     def _show_position(self, page, point):
+        place = self.view.place_at(page, (point.x(), point.y()) * 2)
         self.position_label.setText(
-            f"Page {page + 1}   {point.x() / 72:.2f} x {point.y() / 72:.2f} in"
+            f"{place + '   ' if place else ''}Page {page + 1}   {point.x() / 72:.2f} x {point.y() / 72:.2f} in"
         )
 
     def _turn_page(self, step):

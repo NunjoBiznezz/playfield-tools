@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .catalog import SYMBOLS
+from .grid import Grid
 from .labels import MAX_TEXT
 
 PAGE_GAP = 18  # points between pages
@@ -259,6 +260,8 @@ class PdfView(QGraphicsView):
         self._labels_shown = True
         self._resume = 0  # where next_to_check goes on from after a delete
         self.label_items = []  # in the order they are saved
+        self._grids = {}  # by page number, until the labels change
+        self.labels_changed.connect(self._grids.clear)
 
         self.setScene(QGraphicsScene(self))
         # Without this Qt keeps an index of where items are. On a Mac, new labels could be
@@ -370,6 +373,20 @@ class PdfView(QGraphicsView):
         self.label_file = label_file
         for item, labels in zip(self.pages, label_file.pages):
             self.label_items += [LabelItem(label, item) for label in labels]
+
+    def place_of(self, item):
+        """Where on the schematic's own grid a label is, as 23 G, or ""."""
+        page = item.parentItem()
+        return self.place_at(page.number, item.label.box)
+
+    def place_at(self, number, box):
+        """The same for a box in points on a page."""
+        if self.label_file is None:
+            return ""
+        if number not in self._grids:
+            labels, size = self.label_file.pages[number], self.pages[number].size
+            self._grids[number] = Grid(labels, size.width(), size.height())
+        return self._grids[number].place(box)
 
     def put_items(self, items):
         """Make `items` the labels on show and the ones that will be saved."""

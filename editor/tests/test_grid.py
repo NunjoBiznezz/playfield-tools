@@ -1,0 +1,74 @@
+from types import SimpleNamespace
+
+from PySide6.QtCore import QPointF
+from test_editing import opened  # noqa: F401  (a fixture)
+
+from schematic_editor.grid import Grid
+from schematic_editor.pdf_view import LabelItem
+
+WIDTH, HEIGHT = 1000, 3000
+
+
+def mark(text, x, y):
+    return SimpleNamespace(text=text, box=(x - 5, y - 5, x + 5, y + 5))
+
+
+def side(numbers, step=120, x=10):
+    return [mark(str(n), x, 50 + step * n) for n in numbers]
+
+
+def top(letters, step=130, y=10):
+    return [mark(c, 20 + step * (ord(c) - 64), y) for c in letters]
+
+
+def at(x, y):
+    return x - 15, y - 5, x + 15, y + 5
+
+
+def test_numbers_down_and_letters_across():
+    grid = Grid(side(range(1, 25)) + top("ABCDEFG"), WIDTH, HEIGHT)
+    assert grid.place(at(20 + 130 * 7, 50 + 120 * 23)) == "23 G"
+    assert grid.place(at(20 + 130 * 7 + 50, 50 + 120 * 23 - 50)) == "23 G"
+    assert grid.place(at(150, 20)) == "1 A"  # above the first mark
+
+
+def test_numbers_across_and_letters_down():
+    marks = [mark(str(n), 100 * n, 10) for n in range(1, 9)]
+    marks += [mark(c, 10, 300 * (ord(c) - 64)) for c in "ABCDE"]
+    assert Grid(marks, WIDTH, HEIGHT).place(at(300, 600)) == "3 B"
+
+
+def test_missed_and_misread_marks():
+    marks = side([12, 14, 17, 21, 22, 23]) + [mark("81", 10, 50 + 120 * 18), mark("5", 12, 2000)]
+    grid = Grid(marks + top("ACDG") + [mark("F", 500, 12)], WIDTH, HEIGHT)
+    assert grid.place(at(20 + 130 * 6, 50 + 120 * 5)) == "5 F"
+
+
+def test_only_what_is_known():
+    assert Grid(side(range(3, 9)) + top("AB"), WIDTH, HEIGHT).place(at(500, 410)) == "3"
+    assert Grid(top("AB"), WIDTH, HEIGHT).place(at(500, 410)) == ""
+
+
+def test_numbers_in_the_drawing_are_not_marks():
+    inside = [mark(str(n), 500, 100 * n) for n in range(1, 9)]
+    assert Grid(inside, WIDTH, HEIGHT).place(at(500, 400)) == ""
+
+
+def test_shown_and_kept_up_to_date(opened):  # noqa: F811
+    view = opened.view  # 720 x 1440 points
+    opened._show_position(0, QPointF(300, 300))
+    assert opened.position_label.text().startswith("Page 1")
+    item = view.label_items[0]
+    item.setSelected(True)
+    assert "At " not in opened.properties.summary.text()
+    for n in range(1, 6):
+        box = (5, 200 * n - 5, 15, 200 * n + 5)
+        label = view.label_file.new_label(0, box, str(n))
+        view.put_items([*view.label_items, LabelItem(label, view.pages[0])])
+    opened.properties.refresh()
+    assert opened.properties.summary.text().endswith("At 1")
+    opened._show_position(0, QPointF(300, 590))
+    assert opened.position_label.text().startswith("3   Page 1")
+    view.put_items(view.label_items[:3])
+    opened._show_position(0, QPointF(300, 590))
+    assert opened.position_label.text().startswith("Page 1")

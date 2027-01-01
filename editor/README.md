@@ -62,6 +62,9 @@ Tests: `pytest`
 - Schematic > Suggest Components names every symbol by the label above it, makes the
   components, and gives each its part: Gate Relay, Coil; Gate Relay, Switch A. Check
   them against the pictures first. It works best once the labels have been checked
+- Where things are on the schematic, as in the printed coil tables (23 G), is shown in
+  the Components panel, in Properties and for the mouse in the status bar. It is worked
+  out from the labels along the edges, so if it is missing, correct a few of those
 - Names, parts and other names are searchable in the saved PDF, in any viewer
 - Right-click a label for the things you can do with it
 - Checking: N goes to the next unchecked label, the unsure and doubtful ones
@@ -87,6 +90,7 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `printed_tables.py` | Reading the abbreviation and wire color tables |
 | `find_symbols.py` | Finding what looks like a marked symbol (no Qt in it) |
 | `symbol_search.py` | Find Similar: running that, and checking the finds |
+| `grid.py` | The grid printed round the edge (no Qt in it) |
 | `suggest.py` | Working out what each symbol belongs to (no Qt in it) |
 | `suggest_dialog.py` | Checking that |
 | `review_dialog.py` | Checking what was read against the scan |
