@@ -55,6 +55,10 @@ Tests: `pytest`
   add the Williams list, copy another PDF's, or type your own. They are worked out from
   the list, so changing an entry changes every label, and your own look-ups are
   never touched. A meaning can offer a choice: Insert / Backbox
+- Symbols: with the Symbol tool (S), drag a box round a coil, switch or lamp on the
+  drawing and say which it is. Find Similar (F) then looks for the others like it on
+  the page, tells open from closed contacts, and shows pictures to check before it
+  adds them. Symbols can belong to components just as labels do
 - Names, parts and other names are searchable in the saved PDF, in any viewer
 - Right-click a label for the things you can do with it
 - Checking: N goes to the next unchecked label, the unsure and doubtful ones
@@ -78,6 +82,8 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `component_panel.py` | The Components panel and New Component |
 | `glossary_panel.py` | The Glossary panel |
 | `printed_tables.py` | Reading the abbreviation and wire color tables |
+| `find_symbols.py` | Finding what looks like a marked symbol (no Qt in it) |
+| `symbol_search.py` | Find Similar: running that, and checking the finds |
 | `review_dialog.py` | Checking what was read against the scan |
 | `fields.py` | Form fields the panels share |
 | `find.py` | The Find bar, and what counts as a match |

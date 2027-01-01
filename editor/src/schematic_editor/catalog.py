@@ -12,6 +12,17 @@ LOCATIONS = ("Playfield", "Backbox", "Bottom panel", "Cabinet", "Coin door")
 PARTS = ("Coil", "Switch A", "Switch B", "Switch C", "Switch D")
 MAX_NAME = 100
 
+# What a drawn symbol can show, as stored and as shown to a person.
+SYMBOLS = {
+    "coil": "Coil",
+    "switch-open": "Switch, normally open",
+    "switch-closed": "Switch, normally closed",
+    "lamp": "Lamp",
+    "motor": "Motor",
+    "fuse": "Fuse",
+    "other": "Other symbol",
+}
+
 # The last word of a name usually says what it is.
 TYPE_WORDS = {
     "re": "Relay", "relay": "Relay",

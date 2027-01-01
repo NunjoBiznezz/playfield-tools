@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import components
-from .catalog import PARTS, by_name, plain
+from .catalog import PARTS, SYMBOLS, by_name, plain
 from .fields import LinesEdit, PickOrType
 from .labels import MAX_ALSO, MAX_TEXT
 from .pdf_view import thumbnail
@@ -88,6 +88,7 @@ class PropertiesPanel(QWidget):
 
     message = Signal(str)
     join_wanted = Signal()
+    similar_wanted = Signal()
 
     def __init__(self):
         super().__init__()
@@ -114,6 +115,15 @@ class PropertiesPanel(QWidget):
         self.join_button.clicked.connect(lambda: self.join_wanted.emit())
         form.addRow(self.summary)
         form.addRow(self.join_button)
+        self.symbol = QComboBox()
+        for kind, title in SYMBOLS.items():
+            self.symbol.addItem(title, kind)
+        self.symbol.activated.connect(self._set_symbol)
+        self.similar_button = QPushButton("Find Similar...")
+        self.similar_button.setToolTip("Look for the other symbols on the page like this one")
+        self.similar_button.clicked.connect(lambda: self.similar_wanted.emit())
+        form.addRow("Shows", self.symbol)
+        form.addRow(self.similar_button)
         form.addRow("Printed text", self.text)
         form.addRow("Also searchable as (one per line)", self.also)
         self.reads_as = QLabel(wordWrap=True, visible=False)
@@ -145,19 +155,29 @@ class PropertiesPanel(QWidget):
         self.text.setText(label.text if label else "")
         self.text.setCursorPosition(0)
         self.also.setPlainText("\n".join(label.also) if label else "")
+        drawn = bool(items) and all(item.label.symbol for item in items)
+        kinds = {item.label.symbol for item in items}
+        form = self.layout()
+        for box in (self.symbol, self.similar_button):
+            form.setRowVisible(box, drawn)
+        for box in (self.text, self.also, self.direction, self.check_button):
+            form.setRowVisible(box, not drawn)
+        self.symbol.setCurrentIndex(self.symbol.findData(kinds.pop()) if len(kinds) == 1 else -1)
         readings = self._view.label_file.glossary.expand(label.text) if label else []
         self.reads_as.setText("And from the glossary: " + ", ".join(readings))
         self.reads_as.setVisible(bool(readings))
         self.text.setEnabled(label is not None)
         self.also.setEnabled(label is not None)
-        self.join_button.setVisible(len(items) > 1)
+        self.join_button.setVisible(len(items) > 1 and not any(i.label.symbol for i in items))
         # Blank when the selected labels differ.
         rotations = {item.label.rotation for item in items}
         same = rotations.pop() if len(rotations) == 1 else None
         self.direction.setCurrentIndex(self.direction.findData(same) if items else -1)
         self.direction.setEnabled(bool(items))
         self.check_button.setEnabled(any(not item.label.checked for item in items))
-        if label:
+        if drawn:
+            self.summary.setText("Symbol" if label else f"{len(items)} symbols selected")
+        elif label:
             state = "Checked" if label.checked else f"Not checked ({label.state})"
             self.summary.setText(f"{state}. Read with {label.confidence}% confidence.")
         else:
@@ -213,7 +233,7 @@ class PropertiesPanel(QWidget):
             self.refresh()  # to show its name as it is written
 
     def _commit_text(self):
-        if self._item is None:
+        if self._item is None or self._item.label.symbol:
             return
         label = self._item.label
         # Compare with what was shown first, so just leaving a box changes nothing.
@@ -233,6 +253,10 @@ class PropertiesPanel(QWidget):
             self.refresh()
         else:
             self._view.edit_label(self._item, text, also)
+
+    def _set_symbol(self, index):
+        self.commit()
+        self._view.set_symbol(self._items, self.symbol.itemData(index))
 
     def _turn(self, index):
         self.commit()
