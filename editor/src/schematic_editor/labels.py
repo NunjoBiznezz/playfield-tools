@@ -49,6 +49,12 @@ class Label:
         return self.word.get("symbol", "")
 
     @property
+    def on_grid(self):
+        """Whether somebody said that this is a mark of the sheet's grid, or that it is not.
+        None if nobody did."""
+        return self.word.get("grid")
+
+    @property
     def mark(self):
         """What a symbol is marked with on the schematic, such as 20; often nothing."""
         return self.word.get("label", "")
@@ -99,6 +105,9 @@ class Label:
 
     def marked_checked(self):
         return {**self.word, "ok": True}
+
+    def marking_grid(self, yes):
+        return {**self.word, "grid": yes}
 
     def with_mark(self, mark):
         """A symbol with what it is marked with on the schematic, or nothing."""

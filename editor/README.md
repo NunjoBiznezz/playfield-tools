@@ -73,7 +73,8 @@ Tests: `pytest`
   panel, and every coil can be searched for by it, however it was printed
 - Where things are on the schematic, as in the printed coil tables (23 G), is shown in
   the Components panel, in Properties and for the mouse in the status bar. It is worked
-  out from the labels along the edges, so if it is missing, correct a few of those
+  out from the grid marks, the letters and numbers along the edges, which have a brown
+  outline. Tick or untick Grid mark in Properties where one was missed or taken wrongly
 - Names, parts and other names are searchable in the saved PDF, in any viewer
 - Right-click a label for the things you can do with it
 - Checking: N goes to the next unchecked label, the unsure and doubtful ones
