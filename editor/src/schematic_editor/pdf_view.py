@@ -40,6 +40,21 @@ FOUND_COLOUR = QColor(255, 214, 0, 115)
 LINKED_COLOUR = QColor(0, 170, 190, 90)
 
 
+def render_part(document, page, full, clip):
+    """The part `clip` of a page drawn at the size `full`, both in pixels.
+
+    Qt (6.12, at least) works out its scale from clip.right() - clip.left(), which for a
+    QRect is one less than its width. Everything comes out that much too small, measured from
+    the top left of the page: a long way down a tall schematic, the drawing was off by several
+    pixels from its labels. Asking for one pixel more puts it right. test_open.py checks this,
+    and will fail if Qt is ever corrected.
+    """
+    options = QPdfDocumentRenderOptions()
+    options.setScaledSize(full)
+    options.setScaledClipRect(clip.adjusted(0, 0, 1, 1))
+    return document.render(page, clip.size(), options)
+
+
 class PageItem(QGraphicsItem):
     """One page. Overlays belong here as child items, in page points."""
 
@@ -74,10 +89,7 @@ class PageItem(QGraphicsItem):
         key = (full.width(), full.height(), clip.getRect())
         if clip.isEmpty() or key == self.sharp_key:
             return
-        options = QPdfDocumentRenderOptions()
-        options.setScaledSize(full)
-        options.setScaledClipRect(clip)
-        self.sharp = self.document.render(self.number, clip.size(), options)
+        self.sharp = render_part(self.document, self.number, full, clip)
         self.sharp_key = key
         self.sharp_rect = QRectF(
             clip.x() / scale, clip.y() / scale, clip.width() / scale, clip.height() / scale

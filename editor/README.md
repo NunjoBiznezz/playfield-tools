@@ -50,8 +50,9 @@ Tests: `pytest`
   place each appears; click one to go there. Giving one the name of another offers
   to merge them
 - Glossary: what the abbreviations and wire colors on this schematic mean, kept in
-  the PDF. G-Y is then also found as GREEN-YELLOW, and GATE RE. as GATE RELAY. Add
-  the Williams list, copy another PDF's, or type your own. They are worked out from
+  the PDF. G-Y is then also found as GREEN-YELLOW, and GATE RE. as GATE RELAY. Read
+  it from the tables printed on the schematic, checking each row against its picture,
+  add the Williams list, copy another PDF's, or type your own. They are worked out from
   the list, so changing an entry changes every label, and your own look-ups are
   never touched. A meaning can offer a choice: Insert / Backbox
 - Names, parts and other names are searchable in the saved PDF, in any viewer
@@ -76,6 +77,8 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `components.py` | Every change to them, each one undo step |
 | `component_panel.py` | The Components panel and New Component |
 | `glossary_panel.py` | The Glossary panel |
+| `printed_tables.py` | Reading the abbreviation and wire color tables |
+| `review_dialog.py` | Checking what was read against the scan |
 | `fields.py` | Form fields the panels share |
 | `find.py` | The Find bar, and what counts as a match |
 | `ocr.py` | Running schematic-ocr on a scan |
