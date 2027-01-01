@@ -285,7 +285,7 @@ class PropertiesPanel(QWidget):
         same = rotations.pop() if len(rotations) == 1 else None
         self.direction.setCurrentIndex(self.direction.findData(same) if items else -1)
         self.direction.setEnabled(bool(items))
-        self.check_button.setEnabled(any(not item.label.checked for item in items))
+        self.check_button.setEnabled(any(self._view.needs_check(item) for item in items))
         if drawn:
             self.summary.setText("Symbol" if label else f"{len(items)} symbols selected")
         elif label:
@@ -298,6 +298,10 @@ class PropertiesPanel(QWidget):
                 else "Nothing selected"
             )
         place = self._view.place_of(self._item) if self._item else ""
+        if label and (doubt := self._view.doubt(self._item)):
+            self.summary.setText(
+                f"Is this a wire color? If so, {doubt}. Correct it, or mark it checked if it is "
+                "right. " + self.summary.text())
         if note:
             self.summary.setText(f"Note. {self.summary.text()}")
         if grid:
