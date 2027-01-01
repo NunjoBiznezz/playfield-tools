@@ -1,0 +1,165 @@
+"""
+What the abbreviations and wire colour codes on a schematic mean.
+
+A glossary is two lists of [as printed, meaning], kept in the PDF's data as
+    "glossary": {"abbreviations": [["Re", "Relay"], ...], "colors": [["Blu", "Blue"], ...]}
+It makes more words searchable at a label: GATE RE. is also found as GATE RELAY, and G-Y as
+GREEN-YELLOW. They are worked out from the list each time, never stored with the label, so
+changing an entry changes every label that uses it.
+
+A meaning can offer a choice, as in "Insert / Backbox".
+"""
+
+import re
+
+# As printed in the tables on Williams' Lady Luck (1968). Grey is used there but not listed.
+WILLIAMS = {
+    "abbreviations": [
+        ["Adj", "Adjustment"], ["Amp", "Ampere"], ["Bk", "Break"], ["Bot", "Bottom"],
+        ["Cent", "Center"], ["C.", "Close"], ["Cons", "Conservative"], ["D.U.", "Drum Unit"],
+        ["E.O.S.", "End of Stroke"], ["G.O.", "Game Over"], ["Imp", "Impulse"],
+        ["Ind", "Index"], ["Ins", "Insert / Backbox"], ["Lib", "Liberal"], ["L.", "Left"],
+        ["M-B", "Make Break"], ["No.", "Number"], ["O.", "Open"], ["P.F.", "Playfield"],
+        ["Pt", "Point"], ["Pos", "Position"], ["Re", "Relay"], ["R.P.", "Replay"],
+        ["R.", "Right"], ["R.O.", "Rollover"], ["Sw", "Switch"], ["Sws", "Switches"],
+        ["S.U.", "Step Unit"], ["V.", "Volt"],
+    ],
+    "colors": [
+        ["R", "Red"], ["Blu", "Blue"], ["Y", "Yellow"], ["G", "Green"], ["W", "White"],
+        ["Br", "Brown"], ["O", "Orange"], ["B", "Black"], ["J", "Jumper"], ["Grey", "Grey"],
+    ],
+}
+
+LOOKALIKES = {"O": "[O0]", "S": "[S5]"}  # letters OCR takes for digits, in E.O.S. and the like
+ALSO_WORDS = {"GO"}  # needs its full stops to be an abbreviation
+MEASURES = {"volt", "ampere"}  # can follow a number directly: 6V
+DASH = r"[-\u2013\u2014=]"
+
+
+def letters(text):
+    """Only the letters and digits, in capitals: how entries are compared."""
+    return re.sub(r"[\W_]", "", text).upper()
+
+
+def _pattern(printed, meaning):
+    """A regular expression for an abbreviation as it may turn up on a label."""
+    pieces = [piece for piece in re.split(r"[\W_]+", printed) if piece]
+    before, after = r"(?<![A-Za-z0-9])", r"(?![A-Za-z0-9])"
+    if len(pieces) > 1:  # D.U., which is also written D. U., D-U and DU
+        gap = r"[.\s-]+" if "".join(pieces).upper() in ALSO_WORDS else r"[.\s-]*"
+        spelled = [LOOKALIKES.get(p.upper(), re.escape(p)) for p in pieces]
+        return before + gap.join(spelled) + r"\.?" + after
+    word = re.escape(pieces[0])
+    if meaning.casefold() == "number":  # not the NO of NO MATCH
+        return before + word + r"\.?(?=[\s-]*\d)"
+    if meaning.casefold() in MEASURES:
+        return r"(?:(?<=\d)|(?<=\d\s))" + word + r"(?:\.|" + after + ")"
+    if len(pieces[0]) == 1:
+        # One letter means too many things. It has to have its full stop or come before a
+        # word, and not be part of something like P.O.
+        alone = r"(?<![A-Za-z0-9])(?<![A-Za-z0-9][.-])"
+        return alone + word + r"(?:\.(?!\s?[A-Za-z]\b)|(?=\s+(?:&|[A-Za-z]{3})))" + after
+    return before + word + r"\.?" + after
+
+
+class Glossary:
+    """Never altered: a change makes a new one, so undo can put the old one back."""
+
+    def __init__(self, records=None):
+        records = records or {}
+        self.abbreviations = [(p, m) for p, m in records.get("abbreviations", ())]
+        self.colors = [(p, m) for p, m in records.get("colors", ())]
+        self._known = {}
+        usable = [(p, m) for p, m in self.abbreviations if letters(p) and m.strip()]
+        # Longest first, so that R.P. is not taken for R.
+        usable.sort(key=lambda entry: -len(letters(entry[0])))
+        self._entries = usable
+        self._abbreviation = re.compile(
+            "|".join(f"({_pattern(p, m)})" for p, m in usable) or r"(?!)", re.IGNORECASE)
+        self._color = {letters(p): (p, m) for p, m in self.colors if letters(p) and m.strip()}
+        for p, m in self.colors:  # one that is already spelled out
+            self._color.setdefault(letters(m), (p, m))
+
+    def __bool__(self):
+        return bool(self.abbreviations or self.colors)
+
+    def records(self):
+        """As stored in the PDF."""
+        return {"abbreviations": [list(e) for e in self.abbreviations],
+                "colors": [list(e) for e in self.colors]}
+
+    def expand(self, text):
+        """The ways `text` reads with its abbreviations spelled out; often none."""
+        return self._look_up(text)[0]
+
+    def used(self, text):
+        """The (printed, meaning) entries that `text` uses."""
+        return self._look_up(text)[1]
+
+    def _look_up(self, text):
+        if text not in self._known:
+            self._known[text] = self._wire(text) or self._words(text)
+        return self._known[text]
+
+    def _wire(self, text):
+        """For a label that is a wire colour and nothing else."""
+        bare = re.sub(rf"^(?:{DASH}|[\s.])+|(?:{DASH}|[\s.])+$", "", text)
+        found = []
+        for piece in re.split(rf"[\s.]*{DASH}[\s.]*", bare):
+            code = piece.upper()
+            entry = self._color.get(code)
+            if entry is None and re.search("[A-Za-z]", text):  # OCR takes O for 0, and B for 8
+                entry = self._color.get(code.replace("0", "O").replace("8", "B"))
+            if entry is None:
+                return None
+            found.append(entry)
+        if len(found) == 2 and found[0] == found[1]:
+            return None  # a line of the table itself: Blu - Blue
+        # A lone letter is a colour only when drawn as part of the wire: -O-
+        in_wire = re.match(rf"\s*{DASH}", text) and re.search(rf"{DASH}\s*$", text)
+        if len(found) > 4 or (len(found) == 1 and len(bare) < 3 and not in_wire):
+            return None
+        meaning = self._color_name(found)
+        return ([] if letters(meaning) == letters(text) else [meaning]), found
+
+    @staticmethod
+    def _color_name(found):
+        return "-".join(meaning for _, meaning in found).upper()
+
+    def _words(self, text):
+        used, readings = [], []
+
+        def wire_in_text(match):  # TO R-O @ 19C
+            found = [self._color.get(code.upper()) for code in match.group().split("-")]
+            if None in found:
+                return match.group()
+            used.extend(entry for entry in found if entry not in used)
+            return self._color_name(found)
+
+        original = text
+        text = re.sub(r"(?<![\w.-])[A-Za-z]+(?:-[A-Za-z]+)+(?![\w.-])", wire_in_text, text)
+        small = sum(c.islower() for c in original)
+        capitals = small * 3 < sum(c.isupper() for c in original)  # 2nd PLAYER counts too
+        for choice in range(3):
+            more = False
+
+            def spell_out(match):
+                nonlocal more
+                entry = self._entries[match.lastindex - 1]
+                choices = [part.strip() for part in entry[1].split("/") if part.strip()]
+                if any(c.casefold() in text.casefold() for c in choices):
+                    return match.group()  # a line of the table itself: Re - Relay
+                if entry not in used:
+                    used.append(entry)
+                more = more or len(choices) > choice + 1
+                meant = choices[min(choice, len(choices) - 1)]
+                spaced = " " if text[match.end():match.end() + 1].isdigit() else ""
+                return (" " if text[:match.start()][-1:].isdigit() else "") + meant + spaced
+
+            reading = self._abbreviation.sub(spell_out, text)
+            if reading != original:
+                reading = re.sub(r"\s+", " ", reading).strip()
+                readings.append(reading.upper() if capitals else reading)
+            if not more:
+                break
+        return list(dict.fromkeys(readings)), used

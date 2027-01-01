@@ -12,6 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 import pikepdf
+from schematic_ocr.glossary import Glossary
 from schematic_ocr.pdfdata import DATA_NAME, component_terms, frame_size, read_pdf, write_pdf
 
 from .catalog import Catalog
@@ -98,7 +99,8 @@ class LabelFile:
             self._sizes = [(page["width"], page["height"]) for page in data["pages"]]
             self.pages = [[self._label(word) for word in page["words"]] for page in data["pages"]]
             self.catalog = Catalog(data.get("components", ()), data.get("units", ()))
-            kept_apart = ("version", "pages", "dpi", "components", "units")
+            self.glossary = Glossary(data.get("glossary"))
+            kept_apart = ("version", "pages", "dpi", "components", "units", "glossary")
             self._meta = {k: v for k, v in data.items() if k not in kept_apart}
         except pikepdf.PasswordError as error:
             raise ValueError("Labels in password-protected PDFs are not supported.") from error
@@ -110,7 +112,7 @@ class LabelFile:
     def terms(self, label):
         """Everything a label can be found by."""
         extra = component_terms(label.word, self.catalog.entries)
-        return [label.text, *label.also, *extra]
+        return [label.text, *label.also, *self.glossary.expand(label.text), *extra]
 
     def new_label(self, page, box, text):
         """A label for `box`, in points on page number `page`. Doesn't add it."""
@@ -225,10 +227,13 @@ class LabelFile:
             ) as folder:
                 draft = os.path.join(folder, os.path.basename(target))
                 records = self.catalog.records()
+                if self.glossary:
+                    records["glossary"] = self.glossary.records()
                 write_pdf(draft, pages, self._dpi, {**self._meta, **records})
                 data, jpegs = read_pdf(draft)
+                extras = ("components", "units", "glossary")
                 same_words = [p["words"] for p in data["pages"]] == [p["words"] for p in pages]
-                same_records = {k: data[k] for k in ("components", "units") if k in data} == records
+                same_records = {k: data[k] for k in extras if k in data} == records
                 if jpegs != self._jpegs or not same_words or not same_records:
                     raise SaveError("The new file did not read back correctly.")
                 digest = _digest(draft)

@@ -46,9 +46,15 @@ def sounds_like_unit(name):
     return _last_word(name) == "unit"
 
 
-def suggest_name(label):
-    """A name for the component a label is about: GATE RE. -> Gate Relay."""
+def suggest_name(label, readings=()):
+    """A name for the component a label is about: GATE RE. -> Gate Relay.
+    `readings` are what the glossary makes of it."""
     size = len(label.text.split())
+    if readings:
+        return " ".join(
+            w.capitalize() if w.isalpha() and w.isupper() else w
+            for w in readings[0].strip(" .,-").split()
+        )
     spelled_out = [term for term in label.also if len(term.split()) == size]
     name = max([label.text, *spelled_out], key=len).strip(" .,-")
     words = [w.capitalize() if w.isalpha() and w.isupper() else w for w in name.split()]
