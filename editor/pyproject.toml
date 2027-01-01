@@ -4,13 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "schematic-editor"
-version = "0.5.0"
+version = "0.6.0"
 description = "Desktop editor for scanned pinball schematics"
 requires-python = ">=3.10"
 # schematic-ocr is not on PyPI: install it from ../ocr in the same command (see README).
 dependencies = ["PySide6>=6.6", "pikepdf>=6.0", "schematic-ocr>=1.2"]
 
 [project.optional-dependencies]
+# Much better than Tesseract on hand lettering. Large: it brings in PyTorch.
+doctr = ["python-doctr[torch]>=1.0"]
 dev = ["pytest"]
 
 [project.scripts]

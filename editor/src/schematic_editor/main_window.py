@@ -8,19 +8,27 @@ from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QUndoGroup
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
     QDockWidget,
+    QDialog,
     QFileDialog,
+    QFrame,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
+    QPushButton,
     QSpinBox,
     QStackedWidget,
     QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from . import __version__
 from .labels import LabelFile, SaveError
+from .ocr import OcrDialog, OcrJob, missing_tools
 from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
 from .pdf_view import PdfView
 
@@ -49,7 +57,14 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.stack.addWidget(welcome)
         self.stack.addWidget(self.tabs)
-        self.setCentralWidget(self.stack)
+        middle = QWidget()
+        column = QVBoxLayout(middle)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self._build_notice())
+        column.addWidget(self.stack)
+        self.setCentralWidget(middle)
+        self.ocr_job = None
 
         self.undo_group = QUndoGroup(self)
         self._view_actions = []  # enabled only while a PDF is open
@@ -67,6 +82,20 @@ class MainWindow(QMainWindow):
         self._tab_changed()
 
     # --- building the window ---------------------------------------------
+
+    def _build_notice(self):
+        """A strip above a PDF with no labels, offering to read it."""
+        self.notice = QFrame(visible=False)
+        row = QHBoxLayout(self.notice)
+        row.addWidget(QLabel("This PDF has no labels yet."))
+        self.notice_button = QPushButton("Make Searchable...")
+        self.notice_button.clicked.connect(lambda: self.make_searchable())
+        row.addWidget(self.notice_button)
+        row.addStretch()
+        hide = QPushButton("Just View It", flat=True)
+        hide.clicked.connect(self._dismiss_notice)
+        row.addWidget(hide)
+        return self.notice
 
     def _build_panels(self):
         area = Qt.DockWidgetArea
@@ -205,7 +234,7 @@ class MainWindow(QMainWindow):
         add(view, "Reset &Layout", self.reset_layout)
 
         schematic = bar.addMenu("&Schematic")
-        add(schematic, "Make Scan &Searchable (OCR)...")
+        self.ocr_action = add(schematic, "Make Scan &Searchable (OCR)...", self.make_searchable)
         self.next_action = add(
             schematic, "&Next Label to Check", self._next_to_check, "N", needs_labels=True
         )
@@ -262,6 +291,13 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.page_total)
 
     def _build_status_bar(self):
+        self.ocr_label = QLabel()
+        self.ocr_bar = QProgressBar(maximum=1000, textVisible=False, maximumWidth=160)
+        self.ocr_cancel = QPushButton("Cancel")
+        self.ocr_cancel.clicked.connect(lambda: self.ocr_job and self.ocr_job.cancel())
+        for widget in (self.ocr_label, self.ocr_bar, self.ocr_cancel):
+            widget.hide()
+            self.statusBar().addPermanentWidget(widget)
         self.position_label, self.zoom_label = QLabel(), QLabel()
         self.statusBar().addPermanentWidget(self.position_label)
         self.statusBar().addPermanentWidget(self.zoom_label)
@@ -298,6 +334,7 @@ class MainWindow(QMainWindow):
         buffer.open(QBuffer.OpenModeFlag.ReadOnly)
         document.load(buffer)
         error = document.error()
+        locked = error == QPdfDocument.Error.IncorrectPassword
         while error == QPdfDocument.Error.IncorrectPassword:
             password, ok = QInputDialog.getText(
                 self,
@@ -317,6 +354,7 @@ class MainWindow(QMainWindow):
             return self._not_opened(path, LOAD_ERRORS.get(error, "The file could not be read."))
 
         view = PdfView(document, path)
+        view.locked = locked
         view.selection_changed.connect(self._show_selection)
         view.labels_changed.connect(self._labels_changed)
         view.undo_stack.cleanChanged.connect(lambda _clean: self._show_names())
@@ -337,7 +375,9 @@ class MainWindow(QMainWindow):
         if view.label_file:
             labels = [label for page in view.label_file.pages for label in page]
             unchecked = sum(not label.checked for label in labels)
-            self.log(f"{len(labels)} labels, {unchecked} not checked yet")
+            doubtful = sum(label.state in ("unsure", "doubtful") for label in labels)
+            detail = f", {doubtful} of them unsure or doubtful" if doubtful else ""
+            self.log(f"{len(labels)} labels, {unchecked} not checked yet{detail}")
         return True
 
     def _not_opened(self, path, reason):
@@ -388,6 +428,82 @@ class MainWindow(QMainWindow):
             button.Save | button.Discard | button.Cancel,
             button.Save,
         )
+
+    # --- reading a scan --------------------------------------------------
+
+    def _show_ocr_state(self):
+        view, free = self.view, self.ocr_job is None
+        can_read = view is not None and not view.locked
+        self.ocr_action.setEnabled(can_read and free)
+        self.notice_button.setEnabled(free)
+        self.notice.setVisible(can_read and view.label_file is None and not view.notice_hidden)
+        for widget in (self.ocr_label, self.ocr_bar, self.ocr_cancel):
+            widget.setVisible(not free)
+
+    def _dismiss_notice(self):
+        self.view.notice_hidden = True
+        self._show_ocr_state()
+
+    def make_searchable(self):
+        problem = missing_tools()
+        if problem:
+            self.show_error("Could not read this scan", problem)
+            return
+        choices = self.ask_ocr(self.view.path, self.view.label_file is not None)
+        if choices is None:
+            return
+        target = os.path.realpath(choices["target"])
+        if any(self.tabs.widget(i).path == target for i in range(self.tabs.count())):
+            self.show_error(
+                "Could not read this scan",
+                f"{os.path.basename(target)} is open. Choose another name, or close it first.",
+            )
+            return
+        job = OcrJob(self.view.path, target, choices["engine"], choices["dpi"], self)
+        job.progress.connect(self._ocr_progress)
+        job.said.connect(self.log)
+        job.finished.connect(self._ocr_finished)
+        job.failed.connect(self._ocr_failed)
+        self.ocr_job = job
+        self.log(f"Reading {job.source}")
+        self._show_ocr_state()
+        job.start()
+
+    def ask_ocr(self, source, has_labels):
+        dialog = OcrDialog(source, has_labels, self)
+        return dialog.choices() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def _ocr_progress(self, part, doing):
+        self.ocr_bar.setValue(round(part * 1000))
+        self.ocr_label.setText(f"{doing} ({part:.0%})" if part else doing)
+
+    def _ocr_over(self):
+        self.ocr_job.deleteLater()
+        self.ocr_job = None
+        self._show_ocr_state()
+
+    def _ocr_finished(self, path):
+        self._ocr_over()
+        self.log(f"Saved {path}")
+        if self.open_path(path):
+            self.statusBar().showMessage("Ready. Press N to go through the labels to check", 10000)
+
+    def _ocr_failed(self, problem):
+        source = self.ocr_job.source
+        self._ocr_over()
+        if problem:
+            self.log(f"Could not read {source}: {problem}")
+            self.show_error(f"Could not read {os.path.basename(source)}", problem)
+        else:
+            self.log("Reading cancelled")
+
+    def ask_stop_ocr(self):
+        button = QMessageBox.StandardButton
+        answer = QMessageBox.question(
+            self, "Still Reading", "A scan is still being read. Stop it and quit?",
+            button.Yes | button.No, button.No,
+        )
+        return answer == button.Yes
 
     # --- saving ----------------------------------------------------------
 
@@ -488,6 +604,7 @@ class MainWindow(QMainWindow):
         if self.tool_actions["Label"].isChecked() and not self.tool_actions["Label"].isEnabled():
             self.tool_actions["Pan"].trigger()
         self._selection_actions()
+        self._show_ocr_state()
         self.undo_group.setActiveStack(view.undo_stack if view else None)
         self.page_box.setEnabled(view is not None)
         self.pages_panel.show_view(view)
@@ -639,6 +756,14 @@ class MainWindow(QMainWindow):
             if not self._ok_to_close(view):
                 event.ignore()
                 return
+        if self.ocr_job is not None:
+            if not self.ask_stop_ocr():
+                event.ignore()
+                return
+            if self.ocr_job is not None:  # it may have finished while asking
+                job = self.ocr_job
+                job.cancel()
+                job.wait()
         for index in range(self.tabs.count()):
             # An undo stack signals once more as it is destroyed, after the tabs are gone.
             self.tabs.widget(index).undo_stack.blockSignals(True)

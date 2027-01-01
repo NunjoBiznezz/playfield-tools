@@ -206,6 +206,8 @@ class PdfView(QGraphicsView):
         document.setParent(self)
         self.path = path
         self.label_file = None
+        self.locked = False  # opened with a password
+        self.notice_hidden = False
         self.undo_stack = QUndoStack(self)
         # "page" shows it all, "width" fills the window across, "fill" fills it in
         # whichever direction the page is short. None once zoomed by hand.
@@ -418,10 +420,15 @@ class PdfView(QGraphicsView):
             self.undo_stack.push(ChangeLabels(self, "Mark Checked", changes))
 
     def next_to_check(self):
-        """Go to the next unchecked label after the selected one. False if none is left."""
+        """Go to the next unchecked label after the selected one. False if none is left.
+
+        Goes through the unsure and doubtful ones first, then the rest.
+        """
         selected = self.selected_items()
         start = self.label_items.index(selected[0]) + 1 if selected else self._resume
-        for item in self.label_items[start:] + self.label_items[:start]:
+        order = self.label_items[start:] + self.label_items[:start]
+        shaky = [item for item in order if item.label.state in ("unsure", "doubtful")]
+        for item in shaky or order:
             if not item.label.checked:
                 if self.zoom < READING_ZOOM / 2:
                     self.set_zoom(READING_ZOOM)
