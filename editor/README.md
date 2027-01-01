@@ -1,17 +1,21 @@
 # Schematic Editor
 
-Desktop editor for scanned pinball schematics. It opens a searchable
-PDF made by schematic-ocr, shows its labels, and lets you correct them.
+Desktop editor for scanned pinball schematics. It reads the text on
+a scan, shows it as labels, and lets you correct them.
 
 ## Run it
 
     python3 -m venv .venv
     source .venv/bin/activate        # Windows: .venv\Scripts\activate
-    pip install -e ../ocr -e ".[dev]"
+    pip install -e ../ocr -e ".[dev,doctr]"
     schematic-editor                 # or: schematic-editor some.pdf
 
-Install `../ocr` in the same command as shown: the editor uses its code to read
-and write the PDF, and it is not on PyPI.
+Install `../ocr` in the same command as shown: the editor uses its code to
+read scans, read and write the PDF, and it is not on PyPI.
+
+`doctr` is the OCR engine that copes with hand lettering. It is a large download;
+leave it out to read scans with Tesseract. Reading scans also needs Poppler, and
+Tesseract if you use it: `brew install poppler tesseract`.
 
 In PyCharm, open this folder, choose `.venv` as the interpreter, and run the
 module `schematic_editor`.
@@ -23,6 +27,8 @@ Tests: `pytest`
 - File > Open, Open Recent, drag and drop, and a PDF named on the command line
 - Several PDFs at once, in tabs; password-protected PDFs
 - Zoom (Cmd +/-, pinch, or Cmd + scroll), Fit Width, Fit Page, pan
+- Schematic > Make Scan Searchable reads a scan with schematic-ocr and opens the
+  result. It runs in the background; the original is not changed
 - Labels from PDFs made by schematic-ocr 1.2 or later: click one to see it in
   Properties. Boxes are blue for checked, green for sure, amber for unsure and
   red for doubtful. View > Show Labels hides them
@@ -35,7 +41,8 @@ Tests: `pytest`
 - Boxes: drag the edges or corners of the selected box to resize it. With the
   Select tool (V), drag inside it to move it. B redraws it: drag a new box
 - Direction: Text runs in Properties sets which way a label reads; R turns it
-- Checking: N goes to the next unchecked label, C marks it checked
+- Checking: N goes to the next unchecked label, the unsure and doubtful ones
+  first; C marks it checked
 - Save and Save As. Save refuses if the PDF changed since you opened it, and asks
   first if it holds notes or bookmarks from other programs, which are not kept
 - Pages panel with thumbnails; panels can be moved, hidden and reset
@@ -50,6 +57,7 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `main_window.py` | Menus, toolbar, tabs, open and close |
 | `pdf_view.py` | The page canvas: drawing, zoom, pan |
 | `labels.py` | The labels in the PDF, and saving them |
+| `ocr.py` | Running schematic-ocr on a scan |
 | `panels.py` | The panels around the canvas |
 
 The canvas uses PDF points (1/72 inch), measured from the top left of each
