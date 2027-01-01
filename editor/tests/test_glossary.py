@@ -197,3 +197,11 @@ def test_next_to_check_stops_at_an_odd_wire_color(opened):
 def test_grey_is_no_surprise_though_the_printed_table_leaves_it_out():
     table = Glossary({"colors": [["Y", "Yellow"], ["Blu", "Blue"]]})
     assert table.wire_doubt("GREY-Y") == "" and "P is" in table.wire_doubt("P-Y")
+
+
+def test_a_color_that_is_spelled_out_needs_no_table():
+    table = Glossary({"colors": [["Y", "Yellow"], ["G", "Green"]]})
+    assert table.expand("GREY-G") == ["GREY-GREEN"] and table.expand("GREY - Y") == ["GREY-YELLOW"]
+    assert table.expand("GRAY-Y") == ["GREY-YELLOW"] and table.expand("RED-Y") == ["RED-YELLOW"]
+    assert table.expand("R-Y") == []  # the table doesn't say what R is
+    assert not Glossary().expand("GREY-G")
