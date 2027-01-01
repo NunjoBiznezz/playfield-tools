@@ -1,7 +1,6 @@
 """Checking what was read from a printed table, beside a picture of each row."""
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QPainter, QPixmap, QTransform
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -15,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 from schematic_ocr.glossary import letters
 
-from .pdf_view import render_part
+from .pdf_view import upright
 
 PICTURE, PRINTED, MEANS, KIND, NOTE = range(5)
 KINDS = {"abbreviations": "Abbreviation", "colors": "Wire color"}
@@ -27,17 +26,7 @@ def picture(document, page, box, rotation, height=26):
     pad = (x1 - x0 if rotation in (90, 270) else y1 - y0) * 0.2
     x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
     scale = 2 * height / (x1 - x0 if rotation in (90, 270) else y1 - y0)
-    full = (document.pagePointSize(page) * scale).toSize()
-    clip = QRect(round(x0 * scale), round(y0 * scale),
-                 round((x1 - x0) * scale), round((y1 - y0) * scale))
-    clip &= QRect(0, 0, full.width(), full.height())
-    image = render_part(document, page, full, clip)
-    flat = QPixmap(image.size())
-    flat.fill(Qt.GlobalColor.white)
-    painter = QPainter(flat)
-    painter.drawImage(0, 0, image)
-    painter.end()
-    turned = flat.transformed(QTransform().rotate(-rotation))
+    turned = upright(document, page, (x0, y0, x1, y1), rotation, scale)
     turned.setDevicePixelRatio(2)  # drawn at twice the size, so it is sharp on any screen
     return turned
 

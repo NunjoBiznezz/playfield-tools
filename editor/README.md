@@ -55,6 +55,7 @@ Tests: `pytest`
   add the Williams list, copy another PDF's, or type your own. They are worked out from
   the list, so changing an entry changes every label, and your own look-ups are
   never touched. A meaning can offer a choice: Insert / Backbox
+- Properties shows what is selected close up and turned to read the right way up
 - Symbols: with the Symbol tool (S), drag a box round a coil, switch or lamp on the
   drawing and say which it is. Find Similar (F) then looks for the others like it on
   the page, tells open from closed contacts, and shows pictures to check before it
