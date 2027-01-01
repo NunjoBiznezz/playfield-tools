@@ -198,7 +198,7 @@ def test_coil_number_is_shown_and_follows_its_label(opened):  # noqa: F811
     view.edit_label(text, "M 29 1100", [])
     view.select_items([coil])
     assert opened.properties.number.text() == "M-29-1100"
-    components.assign(view, [("25c Relay", "Relay", [(coil, "Coil")])])
+    components.assign(view, [("25c Relay", "Relay", [(coil, "Coil", "")])])
     row = opened.components._rows[coil.label.word["component"]]
     assert row.child(0).text(0) == "Coil: M-29-1100"
 
@@ -246,9 +246,13 @@ def test_second_row_of_a_unit_and_stray_circles():
 def test_what_is_printed_beside_a_contact_is_kept():
     places = [(100 + 16 * n, 100) for n in range(5)]
     beside = [label(t, x + 1, 105, 7, ok=True) for t, (x, _) in zip(("20", "19", "B", "0"), places)]
-    found = names([label("BALL COUNT UNIT", 110, 80, 80), *beside, *contacts(places)])
-    assert [part for _, part, _ in found] == [
-        "Contact A1 (20)", "Contact A2 (19)", "Contact A3 (B)", "Contact A4 (0)", "Contact A5"]
+    marked = contacts(places)
+    marked[1].label.word["label"] = ""  # left blank by hand
+    found = suggest([label("BALL COUNT UNIT", 110, 80, 80), *beside, *marked], Catalog(),
+                    Glossary(WILLIAMS))
+    assert [(s.part, s.mark) for s in found] == [
+        ("Contact A1", "20"), ("Contact A2", ""), ("Contact A3", "B"), ("Contact A4", "0"),
+        ("Contact A5", "")]
 
 
 def test_an_o_in_a_name_is_no_contact():

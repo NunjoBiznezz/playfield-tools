@@ -18,6 +18,7 @@ A word:  {"text": "FUSE", "conf": 97, "r": 0, "box": [x0, y0, x1, y1],
     part  - (optional) which part of it this is, such as "Coil" or "Switch A"
     symbol - (optional) this is not lettering but a drawn symbol, and what it shows: "coil",
             "switch-open" (normally open), "switch-closed", "lamp" and so on. Its text is "".
+            A symbol can have a "label", what it is marked with on the schematic, such as 20.
             Since data version 3, which is only used for a PDF that has any.
 
 Since data version 2 there can also be, beside the pages:
@@ -70,8 +71,8 @@ def component_terms(word, entries):
     entry = entries.get(word.get("component"))
     if not entry:
         return []
-    name, part = entry["name"], word.get("part")
-    return [f"{name} {part}" if part else name, *entry.get("aliases", [])]
+    full = " ".join(filter(None, [entry["name"], word.get("part"), word.get("label")]))
+    return [full, *entry.get("aliases", [])]
 
 
 def _draw_text(c, text, word, dpi, page_h_pt):

@@ -62,6 +62,7 @@ class Suggestion:
     printed: str  # the lettering that says so
     box: tuple  # round that, in points
     sure: bool  # the lettering was checked, or read the same several times
+    mark: str = ""  # for a wiper contact, what is printed beside it
 
 
 def _around(boxes):
@@ -403,10 +404,10 @@ def suggest(items, catalog, glossary):
             re.match(rf"contact {letter}\d", part, re.IGNORECASE) for part in taken))
         for n, item in row:
             part = f"Contact {bank}{n}"
-            if id(item) in beside:
-                part += f" ({beside[id(item)]})"
             used.add((plain(name), part.casefold()))
-            result.append(Suggestion(item, name, part, printed, box, name in good))
+            # What it was given by hand counts, and so does having been left blank.
+            mark = item.label.word.get("label", beside.get(id(item), ""))
+            result.append(Suggestion(item, name, part, printed, box, name in good, mark))
     return result
 
 

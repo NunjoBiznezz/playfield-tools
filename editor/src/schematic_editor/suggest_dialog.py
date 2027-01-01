@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from .catalog import by_name, guess_type, sounds_like_unit
 
-NAME, PART, NOTE = range(3)
+NAME, PART, NOTE, MARK = range(4)
 PAD = 8  # pixels of the page shown round each
 WIDEST, HIGHEST = 300, 90  # of a picture, on the screen
 
@@ -52,16 +52,16 @@ class SuggestDialog(QDialog):
     def __init__(self, found, catalog, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Suggested Components")
-        self.resize(820, 680)
+        self.resize(900, 680)
         self.catalog = catalog
         intro = QLabel(
             "Each symbol was named by the lettering just above or beside it. Ticked ones are added. "
-            "Double-click a name or a part to correct it; two names made the same become one "
+            "Double-click a name, a part or a contact's label to correct it; two names made the same become one "
             "component. Names that are not ticked are from labels nobody has checked yet.",
             wordWrap=True,
         )
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Component", "Part", ""])
+        self.tree.setHeaderLabels(["Component", "Part", "", "Label"])
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tree.itemDoubleClicked.connect(self._edit)
@@ -78,7 +78,9 @@ class SuggestDialog(QDialog):
             font.setBold(True)
             group.setFont(NAME, font)
             for suggestion, page, scale in groups[name]:
-                row = QTreeWidgetItem(["", suggestion.part, suggestion.printed])
+                row = QTreeWidgetItem(
+                    ["", suggestion.part, suggestion.printed, suggestion.mark]
+                )
                 row.setFlags(every | Qt.ItemFlag.ItemIsEditable)
                 row.setCheckState(
                     NAME, Qt.CheckState.Checked if suggestion.sure else Qt.CheckState.Unchecked
@@ -101,6 +103,7 @@ class SuggestDialog(QDialog):
         header.setStretchLastSection(True)
         header.setSectionResizeMode(NAME, QHeaderView.ResizeMode.Interactive)
         self.tree.setColumnWidth(NAME, largest.width() + 90)
+        self.tree.setColumnWidth(NOTE, 190)
         self.tree.itemChanged.connect(self._changed)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.add_button = buttons.addButton("", QDialogButtonBox.ButtonRole.AcceptRole)
@@ -116,12 +119,16 @@ class SuggestDialog(QDialog):
         return [self.tree.topLevelItem(n) for n in range(self.tree.topLevelItemCount())]
 
     def _edit(self, row, column):
-        if column == (PART if row.parent() else NAME):
+        contact = row.parent() and self._symbol(row).label.symbol == "contact"
+        if column == MARK and contact or column == (PART if row.parent() else NAME):
             self.tree.editItem(row, column)
 
     def _kinds(self, group):
         rows = [group.child(n) for n in range(group.childCount())]
-        return [self._symbols[r.data(NAME, Qt.ItemDataRole.UserRole)].label.symbol for r in rows]
+        return [self._symbol(row).label.symbol for row in rows]
+
+    def _symbol(self, row):
+        return self._symbols[row.data(NAME, Qt.ItemDataRole.UserRole)]
 
     def _describe(self, group):
         name = group.text(NAME)
@@ -146,12 +153,12 @@ class SuggestDialog(QDialog):
         self.add_button.setEnabled(total > 0)
 
     def chosen(self):
-        """[(component name, type, [(symbol, part)])] of the ticked ones."""
+        """[(component name, type, [(symbol, part, label)])] of the ticked ones."""
         result = []
         for group in self._groups():
             name = group.text(NAME).strip()
             places = [
-                (self._symbols[row.data(NAME, Qt.ItemDataRole.UserRole)], row.text(PART).strip())
+                (self._symbol(row), row.text(PART).strip(), row.text(MARK).strip())
                 for row in (group.child(n) for n in range(group.childCount()))
                 if row.checkState(NAME) == Qt.CheckState.Checked
             ]

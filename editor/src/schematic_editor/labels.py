@@ -49,6 +49,11 @@ class Label:
         return self.word.get("symbol", "")
 
     @property
+    def mark(self):
+        """What a symbol is marked with on the schematic, such as 20; often nothing."""
+        return self.word.get("label", "")
+
+    @property
     def box(self):
         """x0, y0, x1, y1 in points from the page's top left."""
         x0, y0, x1, y1 = (value * self._scale for value in self.word["box"])
@@ -95,11 +100,17 @@ class Label:
     def marked_checked(self):
         return {**self.word, "ok": True}
 
-    def as_symbol(self, kind):
+    def with_mark(self, mark):
+        """A symbol with what it is marked with on the schematic, or nothing."""
+        return {**self.word, "label": mark}
+
+    def as_symbol(self, kind, mark=""):
         """For a drawing that OCR took for lettering."""
         word = {**self.word, "text": "", "symbol": kind, "conf": 100, "r": 0, "ok": True}
         word.pop("also", None)
         word.pop("h", None)
+        if mark:
+            word["label"] = mark
         return word
 
 
@@ -134,7 +145,7 @@ class LabelFile:
     def terms(self, label):
         """Everything a label can be found by."""
         extra = component_terms(label.word, self.catalog.entries)
-        return [label.text, *label.also, *self.glossary.expand(label.text), *extra]
+        return [label.text or label.mark, *label.also, *self.glossary.expand(label.text), *extra]
 
     def new_label(self, page, box, text):
         """A label for `box`, in points on page number `page`. Doesn't add it."""

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 from test_editing import opened, pick, words  # noqa: F401  (opened is a fixture)
 from test_label_tools import drag
 
+from schematic_editor import components
 from schematic_editor.labels import LabelFile
 from schematic_editor.symbol_search import SymbolReview, search
 from schematic_ocr import editor as browser_editor
@@ -254,3 +255,41 @@ def test_contact_takes_the_place_of_the_o_it_was_read_as(opened):
     assert "O" not in texts and "2" in texts and len(symbols(opened)) == 1
     view.undo_stack.undo()
     assert "O" in [item.label.text for item in view.label_items] and not symbols(opened)
+
+
+def test_a_contact_has_a_label_that_can_be_changed_or_blank(opened, labelled):
+    view, file, properties = opened.view, opened.view.label_file, opened.properties
+    view.add_label(0, (309, 309, 320, 317), "20")
+    places = [(300, 300, 310, 310), (340, 300, 350, 310)]
+    view.add_symbols([file.new_symbol(0, box, "contact") for box in places], [0, 0])
+    first, second = symbols(opened)
+    assert (first.label.mark, second.label.mark) == ("20", "")
+    assert first.toolTip() == "Wiper contact: 20"
+    view.select_items([second])
+    assert properties.mark.isVisibleTo(properties) and properties.mark.text() == ""
+    properties.mark.setText("B")
+    properties.mark.editingFinished.emit()
+    assert second.label.mark == "B"
+    view.undo_stack.undo()
+    assert second.label.mark == ""
+    view.undo_stack.redo()
+    components.assign(view, [("Match Unit", "", [(second, "Contact A2", "B")])])
+    assert "Match Unit Contact A2 B" in file.terms(second.label)
+    unit = second.label.word["component"]
+    assert opened.components._rows[unit].child(0).text(0) == "Contact A2: B"
+    view.select_items([first])
+    properties.mark.setText("")
+    opened.save()  # keeps what was being typed
+    saved = LabelFile(labelled)
+    assert [label.mark for label in saved.pages[0] if label.symbol] == ["", "B"]
+
+
+def test_labels_made_into_contacts_keep_or_find_their_label(opened):
+    view = opened.view
+    view.add_label(0, (300, 300, 310, 310), "O")
+    view.add_label(0, (309, 309, 320, 317), "18")
+    view.add_label(0, (400, 300, 410, 310), "7")
+    circle, number, seven = view.label_items[-3:]
+    view.select_items([circle, seven])
+    view.make_symbols("contact")
+    assert (circle.label.mark, seven.label.mark) == ("18", "7") and number.label.text == "18"

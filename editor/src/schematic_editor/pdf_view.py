@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 from .catalog import SYMBOLS
 from .grid import Grid
 from .labels import MAX_TEXT
-from .suggest import coil_number_in, is_circle
+from .suggest import coil_number_in, is_circle, values
 
 PAGE_GAP = 18  # points between pages
 BASE_PIXELS = 2000  # long edge of the whole-page image
@@ -155,6 +155,8 @@ class LabelItem(QGraphicsItem):
     def refresh(self):
         """Call after the label changes."""
         name = SYMBOLS.get(self.label.symbol, self.label.symbol) or self.label.text
+        if self.label.mark:
+            name += f": {self.label.mark}"
         self.setToolTip("\n".join([name, *self.label.also]))
         x0, y0, x1, y1 = self.label.box
         self.set_rect(QRectF(x0, y0, x1 - x0, y1 - y0))
@@ -793,14 +795,42 @@ class PdfView(QGraphicsView):
                 and item.rect.contains(other.rect.center()) for item in items
             )
         ]
+        self._mark_contacts(items, old)
         self.undo_stack.push(ReplaceLabels(self, text, old=old, new=items, select=select))
+
+    def _marks(self, page, contacts, without=()):
+        """What is printed beside wiper contacts on a page; see values. The ones that are there
+        already are taken into account, so that none gets what belongs to another."""
+        there = [item for item in self.label_items if item.parentItem() is page]
+        known = [item for item in there if item.label.symbol == "contact"]
+        lettering = [
+            item.label for item in there if not item.label.symbol and item not in without
+        ]
+        return values([*known, *contacts], lettering)
+
+    def _mark_contacts(self, items, without):
+        """Give new wiper contacts the label that is printed beside them."""
+        for page in self.pages:
+            new = [i for i in items if i.parentItem() is page and i.label.symbol == "contact"]
+            marks = self._marks(page, new, without) if new else {}
+            for item in new:
+                if id(item) in marks:
+                    item.label.word = item.label.with_mark(marks[id(item)])
+                    item.refresh()
+
+    def set_mark(self, item, mark):
+        self.undo_stack.push(ChangeLabels(self, "Edit Label", [(item, item.label.with_mark(mark))]))
 
     def make_symbols(self, kind):
         """Turn the selected labels into symbols, where OCR read a drawing as lettering."""
-        changes = [
-            (item, item.label.as_symbol(kind)) for item in self.selected_items()
-            if not item.label.symbol
-        ]
+        items = [item for item in self.selected_items() if not item.label.symbol]
+        marks = {id(item): item.label.text for item in items if not is_circle(item.label.text)}
+        if kind == "contact":
+            for page in self.pages:
+                circles = [i for i in items if i.parentItem() is page and id(i) not in marks]
+                if circles:
+                    marks.update(self._marks(page, circles, items))
+        changes = [(item, item.label.as_symbol(kind, marks.get(id(item), ""))) for item in items]
         if changes:
             self.undo_stack.push(ChangeLabels(self, "Change to Symbol", changes))
 

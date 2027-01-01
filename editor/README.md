@@ -64,8 +64,9 @@ Tests: `pytest`
   components, and gives each its part: Gate Relay, Coil; Gate Relay, Switch A. Check
   them against the pictures first. It works best once the labels have been checked
 - Wiper contacts (the little circles of a match, ball count or drum unit) are linked to
-  the unit named beside their row and numbered along it, with what is printed beside them: Number Match Unit, Contact A1
-  (20). To find them, draw the box round just the circle
+  the unit named beside their row and numbered along it: Ball Count Unit, Contact A3. To find them, draw the box round just
+  the circle. Each gets the number or letter printed beside it as its label, which can be
+  changed or left blank in Properties
 - Change to Symbol, in Properties and on the right-click menu, is for a drawing that was
   read as text, such as a circle taken for an O. It works on several labels at once
 - The number printed in a coil (M-29-1100) is shown in Properties and the Components
