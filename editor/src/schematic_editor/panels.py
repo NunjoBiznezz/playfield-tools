@@ -205,7 +205,7 @@ class PropertiesPanel(QWidget):
         form.addRow(self.check_button)
         self.on_grid = QCheckBox("Grid mark (edge of the sheet)")
         self.on_grid.setToolTip(
-            "One of the letters and numbers along the edge that places are given by, as 23 G")
+            "One of the letters and numbers along the edge that places are given by, as G-23")
         self.on_grid.clicked.connect(self._set_on_grid)
         form.addRow(self.on_grid)
         self.symbol_button = QPushButton("Change to Symbol")

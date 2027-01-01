@@ -22,7 +22,7 @@ A word:  {"text": "FUSE", "conf": 97, "r": 0, "box": [x0, y0, x1, y1],
             Since data version 3, which is only used for a PDF that has any.
 
     grid  - (optional) whether this is one of the letters and numbers along the edge of the
-            sheet, which places are given by (23 G). Only where somebody has said so; the
+            sheet, which places are given by (G-23). Only where somebody has said so; the
             editor works out the rest
 
 Since data version 2 there can also be, beside the pages:

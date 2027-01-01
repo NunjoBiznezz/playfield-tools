@@ -27,25 +27,25 @@ def at(x, y):
 
 def test_numbers_down_and_letters_across():
     grid = Grid(side(range(1, 25)) + top("ABCDEFG"), WIDTH, HEIGHT)
-    assert grid.place(at(20 + 130 * 7, 50 + 120 * 23)) == "23 G"
-    assert grid.place(at(20 + 130 * 7 + 50, 50 + 120 * 23 - 50)) == "23 G"
-    assert grid.place(at(150, 20)) == "1 A"  # above the first mark
+    assert grid.place(at(20 + 130 * 7, 50 + 120 * 23)) == "G-23"
+    assert grid.place(at(20 + 130 * 7 + 50, 50 + 120 * 23 - 50)) == "G-23"
+    assert grid.place(at(150, 20)) == "A-1"  # above the first mark
 
 
 def test_numbers_across_and_letters_down():
     marks = [mark(str(n), 100 * n, 10) for n in range(1, 9)]
     marks += [mark(c, 10, 300 * (ord(c) - 64)) for c in "ABCDE"]
-    assert Grid(marks, WIDTH, HEIGHT).place(at(300, 600)) == "3 B"
+    assert Grid(marks, WIDTH, HEIGHT).place(at(300, 600)) == "B-3"
 
 
 def test_missed_and_misread_marks():
     marks = side([12, 14, 17, 21, 22, 23]) + [mark("81", 10, 50 + 120 * 18), mark("5", 12, 2000)]
     grid = Grid(marks + top("ACDG") + [mark("F", 500, 12)], WIDTH, HEIGHT)
-    assert grid.place(at(20 + 130 * 6, 50 + 120 * 5)) == "5 F"
+    assert grid.place(at(20 + 130 * 6, 50 + 120 * 5)) == "F-5"
 
 
 def test_only_what_is_known():
-    assert Grid(side(range(3, 9)) + top("AB"), WIDTH, HEIGHT).place(at(500, 410)) == "3"
+    assert Grid(side(range(3, 9)) + top("AB"), WIDTH, HEIGHT).place(at(500, 410)) == "Row 3"
     assert Grid(top("AB"), WIDTH, HEIGHT).place(at(500, 410)) == ""
 
 
@@ -66,9 +66,9 @@ def test_shown_and_kept_up_to_date(opened):  # noqa: F811
         label = view.label_file.new_label(0, box, str(n))
         view.put_items([*view.label_items, LabelItem(label, view.pages[0])])
     opened.properties.refresh()
-    assert opened.properties.summary.text().endswith("At 1")
+    assert opened.properties.summary.text().endswith("At Row 1")
     opened._show_position(0, QPointF(300, 590))
-    assert opened.position_label.text().startswith("3   Page 1")
+    assert opened.position_label.text().startswith("Row 3   Page 1")
     view.put_items(view.label_items[:3])
     opened._show_position(0, QPointF(300, 590))
     assert opened.position_label.text().startswith("Page 1")
@@ -84,11 +84,11 @@ def test_marks_have_names():
 def test_marks_that_somebody_pointed_out():
     # Two are enough, and they need not be at the edge.
     told = [mark("2", 200, 300, True), mark("8", 200, 900, True)]
-    assert Grid(told, WIDTH, HEIGHT).place(at(500, 600)) == "5"
+    assert Grid(told, WIDTH, HEIGHT).place(at(500, 600)) == "Row 5"
     assert Grid(told[:1], WIDTH, HEIGHT).place(at(500, 600)) == ""
     # And one that they said is none leaves too few.
     marks = side(range(1, 5))
-    assert Grid(marks, WIDTH, HEIGHT).place(at(500, 290)) == "2"
+    assert Grid(marks, WIDTH, HEIGHT).place(at(500, 290)) == "Row 2"
     marks[0].on_grid = False
     assert Grid(marks, WIDTH, HEIGHT).place(at(500, 290)) == ""
 
@@ -108,7 +108,14 @@ def test_marking_one_in_properties(opened):  # noqa: F811
     box.click()
     assert box.isChecked() and "Grid mark: Row 8" in opened.properties.summary.text()
     assert not opened.properties.belongs.isVisibleTo(opened.properties)
-    assert view.place_at(0, (300, 495, 310, 505)) == "5"
+    assert view.place_at(0, (300, 495, 310, 505)) == "Row 5"
     view.undo_stack.undo()
     assert view.place_at(0, (300, 495, 310, 505)) == "" and not box.isChecked()
     view.grab()  # draws the outlines
+
+
+def test_two_that_were_pointed_out_outvote_strays():
+    told = [mark("B", 280, 10, True), mark("G", 930, 10, True)]
+    strays = [mark(c, x, 12) for c, x in (("C", 300), ("D", 460), ("E", 620), ("F", 780))]
+    grid = Grid([*side(range(1, 9)), *told, *strays], WIDTH, HEIGHT)
+    assert grid.place(at(540, 290)) == "D-2"

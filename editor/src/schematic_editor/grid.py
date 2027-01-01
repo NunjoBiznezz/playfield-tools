@@ -1,4 +1,4 @@
-"""The grid printed round a schematic, and where on it something is: 23 G.
+"""The grid printed round a schematic, and where on it something is: G-23.
 
 One side has numbers and the other letters, evenly spaced. Each marks the middle of its
 strip. OCR misses or misreads some, so they are worked out from the ones that fit together.
@@ -84,9 +84,12 @@ class Grid:
                         or label.box[side] > size[side] - edge
                     )
                 ]
-                count, start, step = _fit(sorted({(n, at) for _label, n, at in marks}))
-                told = sum(bool(label.on_grid) for label, _n, _at in marks)
-                if abs(step) >= NARROWEST and count >= (2 if told >= 2 else LEAST):
+                told = [entry for entry in marks if entry[0].on_grid]
+                # With two to go by, stray letters along the edge must not outvote them.
+                sure = len({n for _label, n, _at in told}) >= 2
+                by = {(n, at) for _label, n, at in (told if sure else marks)}
+                count, start, step = _fit(sorted(by))
+                if abs(step) >= NARROWEST and count >= (2 if sure else LEAST):
                     found.append((count, along, Scale(start, step, letters), marks))
         # Numbers go one way and letters the other.
         for _count, along, scale, marks in sorted(found, key=lambda entry: -entry[0]):
@@ -105,13 +108,11 @@ class Grid:
         return self._names.get(id(label), "")
 
     def place(self, box):
-        """Where the middle of a box is, as 23 G. Just 23 if only the numbers are known,
+        """Where the middle of a box is, as G-23. Row 23 or Column G if only that is known,
         and "" if neither is."""
-        marks = [
-            (scale.letters, scale.mark((low + high) / 2))
-            for scale, low, high in (
-                (self.across, box[0], box[2]), (self.down, box[1], box[3])
-            )
-            if scale
-        ]
-        return " ".join(mark for _letters, mark in sorted(marks) if mark)
+        column = self.across.mark((box[0] + box[2]) / 2) if self.across else ""
+        row = self.down.mark((box[1] + box[3]) / 2) if self.down else ""
+        if column and row:
+            # The letter comes first, whichever way the letters go.
+            return f"{column}-{row}" if self.across.letters else f"{row}-{column}"
+        return f"Column {column}" if column else f"Row {row}" if row else ""

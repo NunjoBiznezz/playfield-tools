@@ -437,7 +437,7 @@ class PdfView(QGraphicsView):
             self.label_items += [LabelItem(label, item) for label in labels]
 
     def place_of(self, item):
-        """Where on the schematic's own grid a label is, as 23 G, or ""."""
+        """Where on the schematic's own grid a label is, as G-23, or ""."""
         page = item.parentItem()
         return self.place_at(page.number, item.label.box)
 
