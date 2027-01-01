@@ -6,7 +6,7 @@ scrolling or zooming settles. That keeps very large schematics crisp at any
 zoom without holding a giant bitmap in memory.
 """
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QUndoCommand, QUndoStack
 from PySide6.QtPdf import QPdfDocument, QPdfDocumentRenderOptions
 from PySide6.QtWidgets import (
@@ -36,6 +36,7 @@ LABEL_COLOURS = {
     "checked": QColor("#2457c5"),
 }
 SELECTED_COLOUR = QColor("#c2188f")
+FOUND_COLOUR = QColor(255, 214, 0, 115)
 
 
 class PageItem(QGraphicsItem):
@@ -102,6 +103,7 @@ class LabelItem(QGraphicsItem):
     def __init__(self, label, page_item):
         super().__init__()
         self.label = label
+        self.found = False  # matches what is being looked for
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.refresh()
         self.setParentItem(page_item)  # last: this puts it in the scene
@@ -137,6 +139,8 @@ class LabelItem(QGraphicsItem):
             # Fade when zoomed out, so the boxes don't hide the drawing.
             zoom = painter.worldTransform().m11()
             colour.setAlphaF(min(1.0, max(0.25, zoom)))
+        if self.found:
+            painter.fillRect(self.rect, FOUND_COLOUR)
         pen = QPen(colour, 2.5 if selected else 1)
         pen.setCosmetic(True)
         painter.setPen(pen)
@@ -199,6 +203,7 @@ class PdfView(QGraphicsView):
     cursor_moved = Signal(int, QPointF)  # page number, position in points
     selection_changed = Signal()
     labels_changed = Signal()
+    menu_wanted = Signal(QPoint)  # right-click on a label, in screen coordinates
 
     def __init__(self, document: QPdfDocument, path, parent=None):
         super().__init__(parent)
@@ -430,12 +435,21 @@ class PdfView(QGraphicsView):
         shaky = [item for item in order if item.label.state in ("unsure", "doubtful")]
         for item in shaky or order:
             if not item.label.checked:
-                if self.zoom < READING_ZOOM / 2:
-                    self.set_zoom(READING_ZOOM)
-                self.select_items([item])
-                self.centerOn(item)
+                self.go_to(item)
                 return True
         return False
+
+    def go_to(self, item):
+        """Select a label and bring it to the middle, large enough to read."""
+        if self.zoom < READING_ZOOM / 2:
+            self.set_zoom(READING_ZOOM)
+        self.select_items([item])
+        self.centerOn(item)
+
+    def mark_found(self, items):
+        for item in self.label_items:
+            item.found = item in items
+        self.viewport().update()
 
     def _click(self, position, modifiers):
         """Select what was clicked. With Shift or Cmd, add it or take it away."""
@@ -715,6 +729,8 @@ class PdfView(QGraphicsView):
 
     def mousePressEvent(self, event):
         self.finish_typing()
+        if event.button() == Qt.MouseButton.RightButton:
+            return  # Qt would clear the selection; contextMenuEvent does the rest
         if event.button() == Qt.MouseButton.LeftButton:
             position = event.position().toPoint()
             shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
@@ -762,6 +778,15 @@ class PdfView(QGraphicsView):
             elif self._draft is not None:
                 self._stretch_draft(position)
                 self._ask_for_text()
+
+    def contextMenuEvent(self, event):
+        item = self.itemAt(event.pos())
+        busy = self._draft or self._redrawing or self._adjusting
+        if busy or not isinstance(item, LabelItem):
+            return
+        if not item.isSelected():  # on one of several selected, keep them all
+            self.select_items([item])
+        self.menu_wanted.emit(event.globalPos())
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:

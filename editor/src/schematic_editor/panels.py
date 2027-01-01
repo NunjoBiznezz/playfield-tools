@@ -95,6 +95,7 @@ class PropertiesPanel(QWidget):
     """Shows the selected label and edits its wording."""
 
     message = Signal(str)
+    join_wanted = Signal()
 
     def __init__(self):
         super().__init__()
@@ -115,7 +116,10 @@ class PropertiesPanel(QWidget):
         self.text.returnPressed.connect(lambda: self._view and self._view.setFocus())
         self.also.editing_finished.connect(self.commit)
         self.check_button.clicked.connect(self._mark_checked)
+        self.join_button = QPushButton("Join into One Label", visible=False)
+        self.join_button.clicked.connect(lambda: self.join_wanted.emit())
         form.addRow(self.summary)
+        form.addRow(self.join_button)
         form.addRow("Printed text", self.text)
         form.addRow("Also searchable as (one per line)", self.also)
         form.addRow("Text runs", self.direction)
@@ -142,6 +146,7 @@ class PropertiesPanel(QWidget):
         self.also.setPlainText("\n".join(label.also) if label else "")
         self.text.setEnabled(label is not None)
         self.also.setEnabled(label is not None)
+        self.join_button.setVisible(len(items) > 1)
         # Blank when the selected labels differ.
         rotations = {item.label.rotation for item in items}
         same = rotations.pop() if len(rotations) == 1 else None
@@ -153,7 +158,7 @@ class PropertiesPanel(QWidget):
             self.summary.setText(f"{state}. Read with {label.confidence}% confidence.")
         else:
             self.summary.setText(
-                f"{len(items)} labels selected. J joins them into one phrase."
+                f"{len(items)} labels selected"
                 if items
                 else "Nothing selected"
             )

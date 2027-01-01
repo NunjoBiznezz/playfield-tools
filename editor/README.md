@@ -41,6 +41,9 @@ Tests: `pytest`
 - Boxes: drag the edges or corners of the selected box to resize it. With the
   Select tool (V), drag inside it to move it. B redraws it: drag a new box
 - Direction: Text runs in Properties sets which way a label reads; R turns it
+- Finding: Cmd+F looks through the labels' text and look-ups, ignoring case, spaces
+  and full stops. Enter goes to the next match, Shift+Enter to the one before
+- Right-click a label for the things you can do with it
 - Checking: N goes to the next unchecked label, the unsure and doubtful ones
   first; C marks it checked
 - Save and Save As. Save refuses if the PDF changed since you opened it, and asks
@@ -57,6 +60,7 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `main_window.py` | Menus, toolbar, tabs, open and close |
 | `pdf_view.py` | The page canvas: drawing, zoom, pan |
 | `labels.py` | The labels in the PDF, and saving them |
+| `find.py` | The Find bar, and what counts as a match |
 | `ocr.py` | Running schematic-ocr on a scan |
 | `panels.py` | The panels around the canvas |
 
