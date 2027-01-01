@@ -354,6 +354,8 @@ class ComponentsPanel(QWidget):
             if item.label.symbol:
                 what = f"{SYMBOLS.get(item.label.symbol, 'Symbol').lower()} symbol"
             text = f"{part}: {what}" if part else what
+            if place := self._view.place_of(item):
+                text = f"{text} @ {place}"
             self._row(row, text, f"place {len(self._places)}", False)
             self._places.append(item)
         return row

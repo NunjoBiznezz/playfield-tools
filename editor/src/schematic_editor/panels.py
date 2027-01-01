@@ -191,6 +191,9 @@ class PropertiesPanel(QWidget):
                 if items
                 else "Nothing selected"
             )
+        place = self._view.place_of(self._item) if self._item else ""
+        if place:
+            self.summary.setText(f"{self.summary.text().rstrip('.')}. At {place}")
 
         self._show_link(items)
 
