@@ -1,6 +1,6 @@
 """Panels around the canvas: Pages, Properties and Output."""
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -20,7 +20,7 @@ from . import components
 from .catalog import PARTS, SYMBOLS, by_name, plain
 from .fields import LinesEdit, PickOrType
 from .labels import MAX_ALSO, MAX_TEXT
-from .pdf_view import thumbnail
+from .pdf_view import thumbnail, upright
 
 
 class PagesPanel(QListWidget):
@@ -83,6 +83,57 @@ class Placeholder(QWidget):
 DIRECTIONS = {0: "Across", 90: "Down the page", 270: "Up the page", 180: "Upside down"}
 
 
+class Preview(QWidget):
+    """What is selected, close up and turned to read the right way up."""
+
+    MARGIN = 0.25  # of the height of the lettering, shown round it
+    LARGEST = 6  # times actual size; the scan has no more to show
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(110)
+        self._of = None  # document, page number, box, rotation
+        self._picture = self._drawn = None
+
+    def show_item(self, view, item):
+        self._of = None
+        if item is not None:
+            label = item.label
+            self._of = view.document, item.parentItem().number, tuple(label.box), label.rotation
+        self.update()
+
+    def picture(self):
+        """Drawn for the size and the screen that this is on, and kept until either changes."""
+        ratio = self.devicePixelRatioF()
+        wanted = (self._of, self.width(), ratio)
+        if wanted != self._drawn:
+            document, page, (x0, y0, x1, y1), rotation = self._of
+            sideways = rotation in (90, 270)
+            high = x1 - x0 if sideways else y1 - y0
+            pad = high * self.MARGIN
+            box = (x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+            across, down = box[2] - box[0], box[3] - box[1]
+            if sideways:
+                across, down = down, across
+            actual = self.logicalDpiX() / 72
+            scale = min(self.width() / across, self.height() / down, self.LARGEST * actual)
+            self._picture = upright(document, page, box, rotation, scale * ratio)
+            self._picture.setDevicePixelRatio(ratio)
+            self._drawn = wanted
+        return self._picture
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), Qt.GlobalColor.white)
+        if self._of:
+            picture = self.picture()
+            size = picture.deviceIndependentSize()
+            painter.drawPixmap(
+                QPointF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2),
+                picture,
+            )
+
+
 class PropertiesPanel(QWidget):
     """Shows the selected label and edits its wording."""
 
@@ -114,7 +165,9 @@ class PropertiesPanel(QWidget):
         self.check_button.clicked.connect(self._mark_checked)
         self.join_button = QPushButton("Join into One Label", visible=False)
         self.join_button.clicked.connect(lambda: self.join_wanted.emit())
+        self.preview = Preview()
         form.addRow(self.summary)
+        form.addRow(self.preview)
         form.addRow(self.join_button)
         self.symbol = QComboBox()
         for kind, title in SYMBOLS.items():
@@ -171,6 +224,8 @@ class PropertiesPanel(QWidget):
         for box in (self.text, self.also, self.direction, self.check_button):
             form.setRowVisible(box, not drawn)
         self.symbol.setCurrentIndex(self.symbol.findData(kinds.pop()) if len(kinds) == 1 else -1)
+        self.preview.show_item(self._view, self._item)
+        form.setRowVisible(self.preview, self._item is not None)
         number, printed = self._view.coil_number(self._item) if label else ("", "")
         form.setRowVisible(self.number, bool(label and label.symbol == "coil"))
         if printed and not number:

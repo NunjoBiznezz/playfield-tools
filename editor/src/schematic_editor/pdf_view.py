@@ -7,7 +7,16 @@ zoom without holding a giant bitmap in memory.
 """
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QUndoCommand, QUndoStack
+from PySide6.QtGui import (
+    QColor,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QTransform,
+    QUndoCommand,
+    QUndoStack,
+)
 from PySide6.QtPdf import QPdfDocument, QPdfDocumentRenderOptions
 from PySide6.QtWidgets import (
     QApplication,
@@ -58,6 +67,22 @@ def render_part(document, page, full, clip):
     options.setScaledSize(full)
     options.setScaledClipRect(clip.adjusted(0, 0, 1, 1))
     return document.render(page, clip.size(), options)
+
+
+def upright(document, page, box, rotation, scale):
+    """Part of a page as a pixmap, turned the way its lettering reads. `box` is in points and
+    `scale` is pixels to a point."""
+    x0, y0, x1, y1 = (v * scale for v in box)
+    full = (document.pagePointSize(page) * scale).toSize()
+    clip = QRect(round(x0), round(y0), round(x1 - x0), round(y1 - y0))
+    clip &= QRect(0, 0, full.width(), full.height())
+    flat = QPixmap(clip.size())
+    flat.fill(Qt.GlobalColor.white)
+    if not clip.isEmpty():
+        painter = QPainter(flat)
+        painter.drawImage(0, 0, render_part(document, page, full, clip))
+        painter.end()
+    return flat.transformed(QTransform().rotate(-rotation))
 
 
 class PageItem(QGraphicsItem):
