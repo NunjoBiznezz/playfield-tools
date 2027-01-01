@@ -24,6 +24,7 @@ PAGE_GAP = 18  # points between pages
 BASE_PIXELS = 2000  # long edge of the whole-page image
 MIN_ZOOM, MAX_ZOOM = 0.02, 32.0
 SETTLE_MS = 80
+GRAB = 6  # pixels either side of a box's edge that take hold of it
 SMALLEST_BOX = 1.5  # points; anything less is a slip of the mouse
 READING_ZOOM = 1.3  # used when jumping to a label from a zoomed-out view
 
@@ -101,19 +102,24 @@ class LabelItem(QGraphicsItem):
     def __init__(self, label, page_item):
         super().__init__()
         self.label = label
-        x0, y0, x1, y1 = label.box
-        self.rect = QRectF(x0, y0, x1 - x0, y1 - y0)
-        # The outline is a fixed width on screen, so allow for it when zoomed out.
-        self.bounds = self.rect.adjusted(-4, -4, 4, 4)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
-        # Small boxes go on top, so one inside a larger box can be clicked.
-        self.setZValue(-self.rect.width() * self.rect.height())
         self.refresh()
         self.setParentItem(page_item)  # last: this puts it in the scene
 
     def refresh(self):
         """Call after the label changes."""
         self.setToolTip("\n".join([self.label.text, *self.label.also]))
+        x0, y0, x1, y1 = self.label.box
+        self.set_rect(QRectF(x0, y0, x1 - x0, y1 - y0))
+
+    def set_rect(self, rect):
+        """Where the box is drawn. The label itself is not changed."""
+        self.prepareGeometryChange()
+        self.rect = rect
+        # The outline is a fixed width on screen, so allow for it when zoomed out.
+        self.bounds = rect.adjusted(-4, -4, 4, 4)
+        # Small boxes go on top, so one inside a larger box can be clicked.
+        self.setZValue(-rect.width() * rect.height())
         self.update()
 
     def boundingRect(self):
@@ -212,6 +218,9 @@ class PdfView(QGraphicsView):
         self._draft = None  # the box being drawn with the Label tool
         self._draft_start = None
         self._entry = None  # where the new label's text is typed
+        self._redrawing = None  # the label whose box the next drag replaces
+        self._adjusting = None  # (label, side, start, rect) while moving or resizing
+        self._adjusted = False
         self._labels_shown = True
         self._resume = 0  # where next_to_check goes on from after a delete
         self.label_items = []  # in the order they are saved
@@ -309,6 +318,7 @@ class PdfView(QGraphicsView):
         """Pan, Select or Label."""
         self.finish_typing()
         self._end_draft()
+        self._stop_redraw()
         self._tool = name
         mode = QGraphicsView.DragMode
         modes = {"Pan": mode.ScrollHandDrag, "Select": mode.RubberBandDrag, "Label": mode.NoDrag}
@@ -316,10 +326,8 @@ class PdfView(QGraphicsView):
         self.setRubberBandSelectionMode(Qt.ItemSelectionMode.ContainsItemShape)
         # In the other tools, a drag that starts on a label must not act on the label.
         self.setInteractive(name == "Select")
-        if name == "Label":
-            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
-        elif name == "Select":
-            self.viewport().unsetCursor()
+        self._show_cursor()
+        self.viewport().update()  # some tools have no handles
 
     # --- labels ---------------------------------------------------------
 
@@ -392,8 +400,12 @@ class PdfView(QGraphicsView):
                 self.centerOn(items[0])
 
     def _selection_changed(self):
-        if self.selected_items():
+        items = self.selected_items()
+        if items:
             self._resume = 0
+        if self._redrawing is not None and items != [self._redrawing]:
+            self._stop_redraw()
+        self.viewport().update()  # for the handles, which are drawn over everything
         self.selection_changed.emit()
 
     def edit_label(self, item, text, also):
@@ -429,6 +441,142 @@ class PdfView(QGraphicsView):
                 item.setSelected(not item.isSelected())
         else:
             self.select_items([item] if isinstance(item, LabelItem) else [])
+
+    def turn_selected(self, rotation=None):
+        """Set which way the selected labels read, or turn them to the next way."""
+        following = {0: 270, 270: 90, 90: 180, 180: 0}  # as in the browser editor
+        changes = []
+        for item in self.selected_items():
+            new = following[item.label.rotation] if rotation is None else rotation
+            if new != item.label.rotation:
+                changes.append((item, item.label.turned(new)))
+        if changes:
+            self.undo_stack.push(ChangeLabels(self, "Turn Label", changes))
+
+    # --- moving, resizing and redrawing a box ---------------------------
+
+    def _only_selected(self):
+        items = self.selected_items()
+        return items[0] if len(items) == 1 else None
+
+    def _on_screen(self, item):
+        return QRectF(self.mapFromScene(item.mapRectToScene(item.rect)).boundingRect())
+
+    def _side_at(self, position):
+        """The part of the selected box under the mouse: sides such as "n" or "se",
+        "move" for the inside, or None. Moving needs the Select tool, so that a drag
+        in the Pan tool always pans unless it starts on an edge."""
+        item = self._only_selected()
+        if item is None or self._tool == "Label" or self._redrawing is not None:
+            return None
+        box = self._on_screen(item)
+        x, y = position.x(), position.y()
+        if not box.adjusted(-GRAB, -GRAB, GRAB, GRAB).contains(x, y):
+            return None
+        # Inside a small box, leave the middle half free to take hold of.
+        across, down = min(GRAB, box.width() / 4), min(GRAB, box.height() / 4)
+        side = "n" if y <= box.top() + down else "s" if y >= box.bottom() - down else ""
+        side += "w" if x <= box.left() + across else "e" if x >= box.right() - across else ""
+        return side or ("move" if self._tool == "Select" else None)
+
+    def _adjust(self, position):
+        """Follow the mouse with the box being moved or resized."""
+        item, side, start, rect = self._adjusting
+        if not self._adjusted and (position - start).manhattanLength() < 3:
+            return
+        self._adjusted = True
+        page = item.parentItem()
+        by = self.mapToScene(position) - self.mapToScene(start)
+        limits = page.boundingRect()
+        if side == "move":
+            box = rect.translated(by)
+            box.moveLeft(min(max(box.left(), 0), limits.width() - box.width()))
+            box.moveTop(min(max(box.top(), 0), limits.height() - box.height()))
+        else:
+            # Each side stops short of the one opposite.
+            left, top, right, bottom = rect.getCoords()
+            if "w" in side:
+                left = min(max(left + by.x(), 0), right - SMALLEST_BOX)
+            if "e" in side:
+                right = max(min(right + by.x(), limits.width()), left + SMALLEST_BOX)
+            if "n" in side:
+                top = min(max(top + by.y(), 0), bottom - SMALLEST_BOX)
+            if "s" in side:
+                bottom = max(min(bottom + by.y(), limits.height()), top + SMALLEST_BOX)
+            box = QRectF(left, top, right - left, bottom - top)
+        item.set_rect(box)
+        self.viewport().update()
+
+    def _finish_adjusting(self, keep=True):
+        (item, side, _start, _rect), self._adjusting = self._adjusting, None
+        if self._adjusted and keep:
+            self._set_box(item, item.rect, "Move Box" if side == "move" else "Resize Box")
+        else:
+            item.refresh()
+            self.viewport().update()
+
+    def _set_box(self, item, rect, text, redrawn=False):
+        page = item.parentItem().number
+        word = self.label_file.reboxed(item.label, page, rect.getCoords(), redrawn)
+        self.undo_stack.push(ChangeLabels(self, text, [(item, word)]))
+
+    def redraw_selected(self):
+        """Make the next drag the selected label's new box."""
+        self._redrawing = self._only_selected()
+        self._show_cursor()
+        self.viewport().update()
+
+    def _stop_redraw(self):
+        if self._redrawing is not None:
+            self._redrawing = None
+            self._end_draft()
+            self._show_cursor()
+            self.viewport().update()
+
+    def _finish_redraw(self):
+        item, box = self._redrawing, self._draft.rect()
+        self._stop_redraw()
+        if min(box.width(), box.height()) >= SMALLEST_BOX:
+            self._set_box(item, box, "Redraw Box", redrawn=True)
+
+    def _show_cursor(self, side=None):
+        shapes = Qt.CursorShape
+        if self._redrawing is not None or self._tool == "Label":
+            shape = shapes.CrossCursor
+        elif side == "move":
+            shape = shapes.SizeAllCursor
+        elif side in ("n", "s"):
+            shape = shapes.SizeVerCursor
+        elif side in ("w", "e"):
+            shape = shapes.SizeHorCursor
+        elif side in ("nw", "se"):
+            shape = shapes.SizeFDiagCursor
+        elif side in ("ne", "sw"):
+            shape = shapes.SizeBDiagCursor
+        else:
+            shape = shapes.OpenHandCursor if self._tool == "Pan" else shapes.ArrowCursor
+        if self.viewport().cursor().shape() != shape:
+            self.viewport().setCursor(shape)
+
+    def drawForeground(self, painter, rect):
+        """Handles on the selected box."""
+        item = self._only_selected()
+        if item is None or self._tool == "Label" or self._redrawing is not None:
+            return
+        box = self._on_screen(item)
+        painter.save()
+        painter.resetTransform()
+        painter.setPen(QPen(SELECTED_COLOUR, 1))
+        painter.setBrush(Qt.GlobalColor.white)
+        for across in (0, 0.5, 1):
+            for down in (0, 0.5, 1):
+                # Corners always; the middles of the sides only where there is room.
+                roomy = (across != 0.5 or box.width() > 40) and (down != 0.5 or box.height() > 40)
+                if (across, down) != (0.5, 0.5) and roomy:
+                    x = box.left() + across * box.width()
+                    y = box.top() + down * box.height()
+                    painter.drawRect(QRectF(x - 3, y - 3, 6, 6))
+        painter.restore()
 
     # --- drawing a new label's box --------------------------------------
 
@@ -563,6 +711,17 @@ class PdfView(QGraphicsView):
         if event.button() == Qt.MouseButton.LeftButton:
             position = event.position().toPoint()
             shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+            if self._redrawing is not None:
+                self._start_draft(position)
+                if self._draft and self._draft.parentItem() is not self._redrawing.parentItem():
+                    self._end_draft()  # a label stays on its own page
+                return
+            side = None if event.modifiers() else self._side_at(position)
+            if side:
+                item = self._only_selected()
+                self._adjusting = (item, side, position, QRectF(item.rect))
+                self._adjusted = False
+                return
             if self._tool != "Select":
                 self._press = position
                 if self._tool == "Label":
@@ -573,6 +732,19 @@ class PdfView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._adjusting is not None:
+            position = event.position().toPoint()
+            self._adjust(position)
+            clicked = not self._adjusted
+            self._finish_adjusting()
+            if clicked:
+                self._click(position, event.modifiers())
+            return
+        if event.button() == Qt.MouseButton.LeftButton and self._redrawing is not None:
+            if self._draft is not None:
+                self._stretch_draft(event.position().toPoint())
+                self._finish_redraw()
+            return
         super().mouseReleaseEvent(event)
         if event.button() == Qt.MouseButton.LeftButton and self._press is not None:
             position, start = event.position().toPoint(), self._press
@@ -587,7 +759,11 @@ class PdfView(QGraphicsView):
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self._press = None
-            if self._draft is not None:
+            if self._adjusting is not None:
+                self._finish_adjusting(keep=False)
+            elif self._redrawing is not None:
+                self._stop_redraw()
+            elif self._draft is not None:
                 self._end_draft()
                 self.setFocus()
             else:
@@ -597,8 +773,13 @@ class PdfView(QGraphicsView):
 
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
-        if self._draft is not None and self._press is not None:
-            self._stretch_draft(event.position().toPoint())
+        position = event.position().toPoint()
+        if self._adjusting is not None:
+            self._adjust(position)
+        elif self._draft is not None and event.buttons() and self._entry is None:
+            self._stretch_draft(position)
+        elif not event.buttons():
+            self._show_cursor(self._side_at(position))
         point = self.mapToScene(event.position().toPoint())
         for item in self.pages:
             if item.sceneBoundingRect().contains(point):

@@ -32,6 +32,9 @@ Tests: `pytest`
 - Deleting and joining: Delete removes the selected labels; J joins them into one
   phrase, in reading order. Select several with Shift-click, or with the Select
   tool (V) drag round them
+- Boxes: drag the edges or corners of the selected box to resize it. With the
+  Select tool (V), drag inside it to move it. B redraws it: drag a new box
+- Direction: Text runs in Properties sets which way a label reads; R turns it
 - Checking: N goes to the next unchecked label, C marks it checked
 - Save and Save As. Save refuses if the PDF changed since you opened it, and asks
   first if it holds notes or bookmarks from other programs, which are not kept

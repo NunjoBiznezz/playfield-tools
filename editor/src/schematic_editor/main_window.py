@@ -175,6 +175,8 @@ class MainWindow(QMainWindow):
         # The Mac's delete key is Backspace; a full keyboard has both.
         self.delete_action.setShortcuts([QKeySequence("Backspace"), QKeySequence("Del")])
         self.join_action = add(edit, "&Join Labels", self._join, "J")
+        self.turn_action = add(edit, "Tu&rn Label", self._turn, "R")
+        self.redraw_action = add(edit, "Redraw &Box", self._redraw, "B")
         edit.addSeparator()
         add(edit, "&Find...", keys=std.Find)
         add(edit, "Find and &Replace...")
@@ -532,10 +534,21 @@ class MainWindow(QMainWindow):
         chosen = len(self.view.selected_items()) if self.view else 0
         self.delete_action.setEnabled(chosen > 0)
         self.join_action.setEnabled(chosen > 1)
+        self.turn_action.setEnabled(chosen > 0)
+        self.redraw_action.setEnabled(chosen == 1)
 
     def _delete(self):
         self._commit()
         self.view.delete_selected()
+
+    def _turn(self):
+        self._commit()
+        self.view.turn_selected()
+
+    def _redraw(self):
+        self._commit()
+        self.view.redraw_selected()
+        self.statusBar().showMessage("Drag a new box for this label, or press Esc", 8000)
 
     def _join(self):
         self._commit()
