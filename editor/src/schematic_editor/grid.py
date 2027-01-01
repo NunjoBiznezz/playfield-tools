@@ -5,10 +5,12 @@ strip. OCR misses or misreads some, so they are worked out from the ones that fi
 """
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 MARGIN = 0.08  # of the page's width or height, where the marks are
 LEAST = 4  # marks that have to fit together
+LEVEL = 12  # points that a mark may be nearer to the edge than another
 NARROWEST = 20  # points from one mark to the next
 OFF = 0.12  # of the space between two, how far a mark may be from where it should be
 
@@ -65,6 +67,7 @@ class Grid:
 
     def __init__(self, labels, width, height):
         self.across = self.down = None
+        self._marks = {}  # the labels of those across (0) and down (1)
         self._names = {}  # of the marks, by the id of their label
         size = width, height
         possible = [
@@ -102,10 +105,30 @@ class Grid:
                     if abs(scale.start + scale.step * n - at) < OFF * abs(scale.step):
                         mark = chr(ord("A") + n - 1) if scale.letters else n
                         self._names[id(label)] = f"{('Column', 'Row')[along]} {mark}"
+                        self._marks.setdefault(along, []).append(label)
 
     def name(self, label):
         """Column B or Row 8 for a label that marks it, "" for any other."""
         return self._names.get(id(label), "")
+
+    def expected(self, label):
+        """(text, rotation) that a label ought to have if it is a mark, going by where it is:
+        ("12", 90) for a ZI on the left edge. None if it isn't where a mark would be."""
+        box = label.box
+        for along, scale in enumerate((self.across, self.down)):
+            side = 1 - along
+            if scale is None or not any(
+                abs(box[side] + box[side + 2] - other.box[side] - other.box[side + 2]) < 2 * LEVEL
+                for other in self._marks[along]
+            ):
+                continue  # not in line with the others
+            at = (box[along] + box[along + 2]) / 2
+            mark = scale.mark(at)
+            n = mark_number(mark)[1] if mark_number(mark) else 0
+            # Not as strict as for working out the grid: a misread box is often a bit off.
+            if n and abs(scale.start + scale.step * n - at) < 2 * OFF * abs(scale.step):
+                return mark, Counter(other.rotation for other in self._marks[along]).most_common(1)[0][0]
+        return None
 
     def place(self, box):
         """Where the middle of a box is, as G-23. Row 23 or Column G if only that is known,

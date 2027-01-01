@@ -4,13 +4,13 @@ from PySide6.QtCore import QPointF
 from test_editing import opened  # noqa: F401  (a fixture)
 
 from schematic_editor.grid import Grid
-from schematic_editor.pdf_view import LabelItem
+from schematic_editor.pdf_view import ChangeLabels, LabelItem
 
 WIDTH, HEIGHT = 1000, 3000
 
 
 def mark(text, x, y, on_grid=None):
-    return SimpleNamespace(text=text, box=(x - 5, y - 5, x + 5, y + 5), on_grid=on_grid)
+    return SimpleNamespace(text=text, box=(x - 5, y - 5, x + 5, y + 5), on_grid=on_grid, rotation=90)
 
 
 def side(numbers, step=120, x=10):
@@ -119,3 +119,28 @@ def test_two_that_were_pointed_out_outvote_strays():
     strays = [mark(c, x, 12) for c, x in (("C", 300), ("D", 460), ("E", 620), ("F", 780))]
     grid = Grid([*side(range(1, 9)), *told, *strays], WIDTH, HEIGHT)
     assert grid.place(at(540, 290)) == "D-2"
+
+
+def test_ticking_a_misread_mark_corrects_it(opened):  # noqa: F811
+    view, box = opened.view, opened.properties.on_grid
+    def add(text, y, x=2):
+        view.add_label(0, (x, y - 6, x + 8, y + 6), text)
+        return view.label_items[-1]
+    for n in (1, 2, 4, 5, 7):
+        item = add(str(n), 100 * n)
+        view.undo_stack.push(ChangeLabels(view, "", [(item, item.label.turned(90))]))
+    wrong, symbol, between = add("t3", 304), add("9", 600), add("t3", 450)
+    inside = add("t3", 300, x=300)
+    view.select_items([symbol])
+    view.make_symbols("other")
+    for item in (between, inside):
+        view.select_items([item])
+        assert not box.isVisibleTo(opened.properties)
+    view.select_items([wrong, symbol])
+    assert box.isVisibleTo(opened.properties) and not box.isChecked()
+    box.click()
+    assert [(i.label.text, i.label.rotation, i.label.symbol) for i in (wrong, symbol)] == [
+        ("3", 90, ""), ("6", 90, "")]
+    assert view.grid_mark(wrong) == "Row 3" and box.isChecked()
+    view.undo_stack.undo()
+    assert wrong.label.text == "t3" and symbol.label.symbol == "other"

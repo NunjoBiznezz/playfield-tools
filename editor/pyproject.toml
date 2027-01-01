@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "schematic-editor"
-version = "0.17.1"
+version = "0.17.2"
 description = "Desktop editor for scanned pinball schematics"
 requires-python = ">=3.10"
 # schematic-ocr is not on PyPI: install it from ../ocr in the same command (see README).

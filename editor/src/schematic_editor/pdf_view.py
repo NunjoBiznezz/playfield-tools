@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from .catalog import SYMBOLS
-from .grid import Grid
+from .grid import Grid, mark_number
 from .labels import MAX_TEXT
 from .suggest import coil_number_in, is_circle, values
 
@@ -459,9 +459,21 @@ class PdfView(QGraphicsView):
         """Column B or Row 8 for a label along the edge that marks the sheet's grid, or ""."""
         return self._grid(item.parentItem().number).name(item.label)
 
-    def set_on_grid(self, item, yes):
+    def can_mark_grid(self, item):
+        """Whether it reads as a grid mark, or is where one should be."""
+        reads = mark_number(item.label.text or item.label.mark)
+        return bool(reads or self._grid(item.parentItem().number).expected(item.label))
+
+    def set_on_grid(self, items, yes):
+        """Say that labels are grid marks, which also corrects what they say, or that they
+        are not."""
+        changes = [
+            (item, item.label.marking_grid(
+                yes, self._grid(item.parentItem().number).expected(item.label)))
+            for item in items
+        ]
         text = "Mark as Grid Mark" if yes else "Mark as Not a Grid Mark"
-        self.undo_stack.push(ChangeLabels(self, text, [(item, item.label.marking_grid(yes))]))
+        self.undo_stack.push(ChangeLabels(self, text, changes))
 
     def _grid(self, number):
         if number not in self._grids:
