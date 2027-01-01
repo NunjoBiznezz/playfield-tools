@@ -96,6 +96,10 @@ class Glossary:
         """The (printed, meaning) entries that `text` uses."""
         return self._look_up(text)[1]
 
+    def is_wire(self, text):
+        """Whether it is a wire colour and nothing else."""
+        return self._wire(text) is not None
+
     def _look_up(self, text):
         if text not in self._known:
             self._known[text] = self._wire(text) or self._words(text)

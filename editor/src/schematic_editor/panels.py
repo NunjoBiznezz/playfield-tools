@@ -89,6 +89,7 @@ class PropertiesPanel(QWidget):
     message = Signal(str)
     join_wanted = Signal()
     similar_wanted = Signal()
+    suggest_wanted = Signal()
 
     def __init__(self):
         super().__init__()
@@ -124,6 +125,10 @@ class PropertiesPanel(QWidget):
         self.similar_button.clicked.connect(lambda: self.similar_wanted.emit())
         form.addRow("Shows", self.symbol)
         form.addRow(self.similar_button)
+        self.suggest_button = QPushButton("Suggest Components...")
+        self.suggest_button.setToolTip("Work out what the symbols belong to from their labels")
+        self.suggest_button.clicked.connect(lambda: self.suggest_wanted.emit())
+        form.addRow(self.suggest_button)
         form.addRow("Printed text", self.text)
         form.addRow("Also searchable as (one per line)", self.also)
         self.reads_as = QLabel(wordWrap=True, visible=False)
@@ -158,7 +163,7 @@ class PropertiesPanel(QWidget):
         drawn = bool(items) and all(item.label.symbol for item in items)
         kinds = {item.label.symbol for item in items}
         form = self.layout()
-        for box in (self.symbol, self.similar_button):
+        for box in (self.symbol, self.similar_button, self.suggest_button):
             form.setRowVisible(box, drawn)
         for box in (self.text, self.also, self.direction, self.check_button):
             form.setRowVisible(box, not drawn)
