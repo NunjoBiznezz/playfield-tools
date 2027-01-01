@@ -70,6 +70,9 @@ Tests: `pytest`
 - Note, in Properties and on the right-click menu, is for what only informs: the name and
   number of the game, the maker's address. Notes have a grey outline once checked, can be
   searched for, and are never taken for the name of a component
+- The Coils panel reads the coil location tables printed on the schematic and checks each
+  line against the coils that are marked: whether there is one by that name, and whether
+  it is in the square that the table says. It can also name a coil from the table
 - Next Label to Check (N) also stops at what looks like a wire color but isn't in the
   color table, such as P-O for R-O, even if it is marked checked. Mark Checked says it is
   right as it is
@@ -108,6 +111,8 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `find_symbols.py` | Finding what looks like a marked symbol (no Qt in it) |
 | `symbol_search.py` | Find Similar: running that, and checking the finds |
 | `grid.py` | The grid printed round the edge (no Qt in it) |
+| `coil_tables.py` | Reading the coil location tables and checking them (no Qt in it) |
+| `coil_panel.py` | The Coils panel |
 | `suggest.py` | Working out what each symbol belongs to (no Qt in it) |
 | `suggest_dialog.py` | Checking that |
 | `review_dialog.py` | Checking what was read against the scan |

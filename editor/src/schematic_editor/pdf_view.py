@@ -458,6 +458,21 @@ class PdfView(QGraphicsView):
         """The same for a box in points on a page."""
         return self._grid(number).place(box) if self.label_file else ""
 
+    def grid_position(self, item):
+        """(column, row) of a label as numbers; see Grid.position."""
+        return self._grid(item.parentItem().number).position(item.label.box)
+
+    def go_to_square(self, number, column, row):
+        """Bring a square of a page's grid to the middle, large enough to read."""
+        page = self.pages[number]
+        x, y = self._grid(number).middle(column, row)
+        if self.zoom < READING_ZOOM / 2:
+            self.set_zoom(READING_ZOOM)
+        self.centerOn(page.mapToScene(
+            page.size.width() / 2 if x is None else x,
+            page.size.height() / 2 if y is None else y,
+        ))
+
     def grid_mark(self, item):
         """Column B or Row 8 for a label along the edge that marks the sheet's grid, or ""."""
         return self._grid(item.parentItem().number).name(item.label)
