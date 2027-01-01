@@ -34,6 +34,18 @@ LOOKALIKES = {"O": "[O0]", "S": "[S5]"}  # letters OCR takes for digits, in E.O.
 ALSO_WORDS = {"GO"}  # needs its full stops to be an abbreviation
 MEASURES = {"volt", "ampere"}  # can follow a number directly: 6V
 DASH = r"[-\u2013\u2014=]"
+# A coil by type, wire gauge and turns: M-29-1100, or FL-28-375/28-400 for a double winding.
+COIL = re.compile(
+    r"\W*([A-Z]{1,2}\d?)\W{0,3}(\d{2})\W{1,3}(\d{3,4})(?:\W{1,3}(\d{2})\W{1,3}(\d{3,4}))?\W*")
+
+
+def coil_number(text):
+    """The coil number that `text` is, always written M-29-1100. "" if it isn't one."""
+    match = COIL.fullmatch(text)
+    if not match:
+        return ""
+    kind, gauge, turns, gauge2, turns2 = match.groups()
+    return f"{kind}-{gauge}-{turns}" + (f"/{gauge2}-{turns2}" if turns2 else "")
 
 
 def letters(text):
@@ -102,7 +114,11 @@ class Glossary:
 
     def _look_up(self, text):
         if text not in self._known:
-            self._known[text] = self._wire(text) or self._words(text)
+            number = coil_number(text)
+            if number:  # printed M 29 1100 as often as M-29-1100
+                self._known[text] = ([] if number in text else [number]), []
+            else:
+                self._known[text] = self._wire(text) or self._words(text)
         return self._known[text]
 
     def _wire(self, text):

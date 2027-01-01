@@ -62,6 +62,8 @@ Tests: `pytest`
 - Schematic > Suggest Components names every symbol by the label above it, makes the
   components, and gives each its part: Gate Relay, Coil; Gate Relay, Switch A. Check
   them against the pictures first. It works best once the labels have been checked
+- The number printed in a coil (M-29-1100) is shown in Properties and the Components
+  panel, and every coil can be searched for by it, however it was printed
 - Where things are on the schematic, as in the printed coil tables (23 G), is shown in
   the Components panel, in Properties and for the mouse in the status bar. It is worked
   out from the labels along the edges, so if it is missing, correct a few of those

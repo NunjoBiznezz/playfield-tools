@@ -27,7 +27,7 @@ def test_reads(text, meaning):
 
 
 @pytest.mark.parametrize("text", [
-    "NO MATCH UNIT", "M 29-1100", "G 23-750", "C 2A", "O", "B", "P.O", "GO TO", "GREY",
+    "NO MATCH UNIT", "M-29-1100", "C 2A", "O", "B", "P.O", "GO TO", "GREY",
     "Re - Relay", "Blu - Blue", "RED", "RESET", "", "23 G", "COIL 5", "8-0", "M-8",
 ])
 def test_leaves_alone(text):
