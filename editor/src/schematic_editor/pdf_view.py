@@ -156,23 +156,24 @@ class LabelItem(QGraphicsItem):
 
 class ChangeLabels(QUndoCommand):
     """Swap in new records for some labels. `changes` is (LabelItem, record) pairs.
-    `catalog`, if given, replaces the components and units in the same step."""
+    `catalog` and `glossary`, if given, replace the PDF's own in the same step."""
 
-    def __init__(self, view, text, changes, catalog=None):
+    def __init__(self, view, text, changes, catalog=None, glossary=None):
         super().__init__(text)
-        self.old_catalog = view.label_file.catalog
-        self.new_catalog = catalog or self.old_catalog
+        file = view.label_file
+        self.old_lists = (file.catalog, file.glossary)
+        self.new_lists = (catalog or file.catalog, file.glossary if glossary is None else glossary)
         self.view = view
         self.changes = [(item, item.label.word, word) for item, word in changes]
         self.first = True
 
     def redo(self):
-        self.view.label_file.catalog = self.new_catalog
+        self.view.label_file.catalog, self.view.label_file.glossary = self.new_lists
         self._apply([(item, new) for item, _old, new in self.changes], show=not self.first)
         self.first = False
 
     def undo(self):
-        self.view.label_file.catalog = self.old_catalog
+        self.view.label_file.catalog, self.view.label_file.glossary = self.old_lists
         self._apply([(item, old) for item, old, _new in self.changes], show=True)
 
     def _apply(self, changes, show):

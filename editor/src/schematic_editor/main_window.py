@@ -31,6 +31,7 @@ from . import __version__, components
 from .catalog import suggest_name
 from .component_panel import ComponentsPanel, NewComponentDialog
 from .find import FindBar, matches
+from .glossary_panel import GlossaryPanel, add_entries
 from .labels import LabelFile, SaveError
 from .ocr import OcrDialog, OcrJob, missing_tools
 from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
@@ -96,12 +97,16 @@ class MainWindow(QMainWindow):
         """A strip above a PDF with no labels, offering to read it."""
         self.notice = QFrame(visible=False)
         row = QHBoxLayout(self.notice)
-        row.addWidget(QLabel("This PDF has no labels yet."))
+        self.notice_text = QLabel()
+        row.addWidget(self.notice_text)
         self.notice_button = QPushButton("Make Searchable...")
         self.notice_button.clicked.connect(lambda: self.make_searchable())
+        self.glossary_button = QPushButton("Add Williams List")
+        self.glossary_button.clicked.connect(lambda: self._add_williams())
         row.addWidget(self.notice_button)
+        row.addWidget(self.glossary_button)
         row.addStretch()
-        hide = QPushButton("Just View It", flat=True)
+        hide = QPushButton("Not Now", flat=True)
         hide.clicked.connect(self._dismiss_notice)
         row.addWidget(hide)
         return self.notice
@@ -114,6 +119,9 @@ class MainWindow(QMainWindow):
         self.properties = PropertiesPanel()
         self.properties.join_wanted.connect(self._join)
         self.properties.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
+        self.glossary = GlossaryPanel()
+        self.glossary.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
+        self.glossary.copy_wanted.connect(self._copy_glossary)
         self.components = ComponentsPanel()
         self.components.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
         self.components.new_wanted.connect(self._new_component)
@@ -128,11 +136,7 @@ class MainWindow(QMainWindow):
                 area.LeftDockWidgetArea,
             ),
             ("Properties", self.properties, area.RightDockWidgetArea),
-            (
-                "Glossary",
-                Placeholder("Abbreviations and what they mean, such as RE. for RELAY."),
-                area.RightDockWidgetArea,
-            ),
+            ("Glossary", self.glossary, area.RightDockWidgetArea),
             ("Output", self.output, area.BottomDockWidgetArea),
             (
                 "Word List",
@@ -258,7 +262,7 @@ class MainWindow(QMainWindow):
             schematic, "New &Component...", self._new_component, "K", needs_labels=True
         )
         add(schematic, "S&uggest Components")
-        add(schematic, "&Apply Glossary")
+        add(schematic, "Add Williams &Abbreviations and Colors", self._add_williams, needs_labels=True)
         schematic.addSeparator()
         add(schematic, "Check &Wiring")
         add(schematic, "Si&mulate")
@@ -451,7 +455,17 @@ class MainWindow(QMainWindow):
         can_read = view is not None and not view.locked
         self.ocr_action.setEnabled(can_read and free)
         self.notice_button.setEnabled(free)
-        self.notice.setVisible(can_read and view.label_file is None and not view.notice_hidden)
+        unread = can_read and view.label_file is None
+        plain = view is not None and view.label_file is not None and not view.label_file.glossary
+        self.notice_text.setText(
+            "This PDF has no labels yet."
+            if unread
+            else "Abbreviations and wire colors can be spelled out for searching, such as "
+            "G-Y as GREEN-YELLOW."
+        )
+        self.notice_button.setVisible(unread)
+        self.glossary_button.setVisible(plain)
+        self.notice.setVisible((unread or plain) and not view.notice_hidden)
         for widget in (self.ocr_label, self.ocr_bar, self.ocr_cancel):
             widget.setVisible(not free)
 
@@ -626,6 +640,7 @@ class MainWindow(QMainWindow):
         self.position_label.clear()
         self.properties.show_view(view)
         self.components.show_view(view)
+        self.glossary.show_view(view)
         self._show_names()
         self._update_found()
         if view:
@@ -697,14 +712,36 @@ class MainWindow(QMainWindow):
     def _labels_changed(self):
         self.properties.refresh()
         self.components.rebuild()
+        self.glossary.refresh()
+        self._show_ocr_state()
         self._update_found()
+
+    # --- glossary --------------------------------------------------------
+
+    def _add_williams(self):
+        self._commit()
+        self.glossary.add_williams()
+
+    def _copy_glossary(self, path):
+        self._commit()
+        try:
+            records = LabelFile(path).glossary.records()
+        except ValueError as error:
+            self.show_error("Could not copy the glossary", str(error))
+            return
+        added = add_entries(self.view, records, "Copy Glossary")
+        name = os.path.basename(path)
+        self.statusBar().showMessage(f"Added {added} new entries from {name}", 6000)
 
     # --- components ------------------------------------------------------
 
     def _new_component(self):
         self._commit()
         items = self.view.selected_items()
-        name = suggest_name(items[0].label) if items else ""
+        name = ""
+        if items:
+            label = items[0].label
+            name = suggest_name(label, self.view.label_file.glossary.expand(label.text))
         choices = self.ask_component(name, len(items))
         if choices is None:
             return
@@ -804,6 +841,7 @@ class MainWindow(QMainWindow):
             self.view.finish_typing()
         self.properties.commit()
         self.components.commit()
+        self.glossary.commit()
 
     def _undo(self):
         self._commit()  # so half-typed text is what gets undone

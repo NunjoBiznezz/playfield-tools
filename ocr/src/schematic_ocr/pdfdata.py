@@ -24,6 +24,7 @@ Since data version 2 there can also be, beside the pages:
 Only id and name are always there. A unit is an assembly that components are part of; its
 location is also theirs unless they have their own. The name, part and aliases are searchable
 at each label that belongs to one, and are worked out on every save, never stored in `also`.
+There can be a "glossary" too, which works the same way: see glossary.py.
 """
 
 import base64
@@ -35,6 +36,8 @@ import pikepdf
 from reportlab import rl_config
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as canvaslib
+
+from .glossary import Glossary
 
 DATA_NAME = "schematic-ocr.json"
 DATA_VERSION = 2  # 1 had no "version", components or units
@@ -98,7 +101,8 @@ def write_pdf(out_path, pages, dpi, meta):
 
     pages: [{"jpeg": bytes, "width": px, "height": px, "words": [word, ...]}, ...]
     meta:  anything else to keep in the attached data (tool version, engine, source file,
-           components, units)."""
+           components, units, glossary)."""
+    glossary = Glossary(meta.get("glossary"))
     entries = {e["id"]: e for e in [*meta.get("components", []), *meta.get("units", [])]}
     rl_config.useA85 = 0  # store the JPEG as plain binary, not ASCII-encoded (smaller, simpler)
     tmp_draw = out_path + ".drawing.tmp"
@@ -111,7 +115,7 @@ def write_pdf(out_path, pages, dpi, meta):
         c.drawImage(ImageReader(io.BytesIO(p["jpeg"])), 0, 0, width=w_pt, height=h_pt)
         for word in p["words"]:
             texts = [word["text"]] + [a for a in word.get("also", []) if a and a != word["text"]]
-            for t in component_terms(word, entries):
+            for t in [*glossary.expand(word["text"]), *component_terms(word, entries)]:
                 # Not if it is already there, or one search would hit the same spot twice.
                 if not any(t.casefold() in known.casefold() for known in texts):
                     texts.append(t)

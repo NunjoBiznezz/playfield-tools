@@ -93,7 +93,7 @@ def test_reads_a_scan_from_start_to_finish(window, scan, tmp_path):
     assert window.errors == []
     assert window.tabs.count() == 2
     assert window.view.path == os.path.realpath(tmp_path / "scan searchable.pdf")
-    assert not window.notice.isVisible() and not window.ocr_bar.isVisible()
+    assert window.notice_button.isHidden() and not window.ocr_bar.isVisible()
     assert {"RELAY", "MOTOR"} <= {word["text"] for word in words(window.view.path)}
     # Then it can be edited like any other.
     item = next(i for i in window.view.label_items if i.label.text == "RELAY")
@@ -167,10 +167,13 @@ def test_notice(window, scan, labelled):
     assert window.notice.isVisible()
     window._dismiss_notice()
     assert not window.notice.isVisible()
-    window.open_path(labelled)
+    window.open_path(labelled)  # has labels, so what it lacks is a glossary
+    assert window.notice_button.isHidden() and window.glossary_button.isVisible()
+    window.glossary_button.click()
     assert not window.notice.isVisible()
     window.close_tab()
     window.close_tab()
+    assert window.tabs.count() == 0
     assert not window.notice.isVisible() and not window.ocr_action.isEnabled()
 
 
