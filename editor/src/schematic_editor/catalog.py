@@ -62,16 +62,21 @@ def suggest_name(label, readings=()):
     `readings` are what the glossary makes of it."""
     size = len(label.text.split())
     if readings:
-        return " ".join(
-            w.capitalize() if w.isalpha() and w.isupper() else w
-            for w in readings[0].strip(" .,-").split()
-        )
+        return in_words(readings[0])
     spelled_out = [term for term in label.also if len(term.split()) == size]
-    name = max([label.text, *spelled_out], key=len).strip(" .,-")
-    words = [w.capitalize() if w.isalpha() and w.isupper() else w for w in name.split()]
+    words = in_words(max([label.text, *spelled_out], key=len)).split()
     if len(words) > 1:
         words[-1] = {"re": "Relay", "sw": "Switch"}.get(plain(words[-1]), words[-1])
     return " ".join(words)
+
+
+def in_words(text):
+    """Lettering as you would write it: 1ST PLAYER 10-PT. -> 1st Player 10 Pt."""
+    text = re.sub(r"(?<=\d)\s*-\s*(?=[A-Za-z]{2})", " ", text.strip(" .,-"))
+    text = re.sub(r"\b\d+(ST|ND|RD|TH)\b", lambda match: match.group().lower(), text)
+    text = re.sub(r"(?<![A-Za-z.])(?<!\b[A-Z]-)[A-Z]{2,}(?![A-Za-z]|\.[A-Z]|-[A-Z]\b)",
+                  lambda match: match.group().capitalize(), text)
+    return " ".join(re.sub(r"\bOf\b", "of", text).split())
 
 
 class Catalog:

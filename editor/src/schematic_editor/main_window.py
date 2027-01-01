@@ -36,6 +36,8 @@ from .labels import LabelFile, SaveError
 from .ocr import OcrDialog, OcrJob, missing_tools
 from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
 from .pdf_view import PdfView
+from .suggest import suggest
+from .suggest_dialog import SuggestDialog, page_picture
 from .symbol_search import Search, SymbolReview
 
 MAX_RECENT = 10
@@ -124,6 +126,7 @@ class MainWindow(QMainWindow):
         self.properties = PropertiesPanel()
         self.properties.join_wanted.connect(self._join)
         self.properties.similar_wanted.connect(self._find_similar)
+        self.properties.suggest_wanted.connect(self._suggest_components)
         self.properties.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
         self.glossary = GlossaryPanel()
         self.glossary.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
@@ -269,7 +272,9 @@ class MainWindow(QMainWindow):
         self.similar_action = add(
             schematic, "&Find Similar Symbols...", self._find_similar, "F", needs_labels=True
         )
-        add(schematic, "S&uggest Components")
+        add(
+            schematic, "S&uggest Components...", self._suggest_components, needs_labels=True
+        )
         add(schematic, "&Read Printed Tables...", self._read_tables, needs_labels=True)
         add(schematic, "Add Williams &Abbreviations and Colors", self._add_williams, needs_labels=True)
         schematic.addSeparator()
@@ -866,7 +871,44 @@ class MainWindow(QMainWindow):
                 for box, kind, turned in chosen
             ]
             search.view.add_symbols(symbols, [search.page] * len(symbols))
-            self.statusBar().showMessage(f"Added {len(symbols)} symbols", 8000)
+            self.statusBar().showMessage(
+                f"Added {len(symbols)} symbols. Suggest Components works out what they belong to", 12000
+            )
+
+    def _suggest_components(self):
+        """Name the symbols that belong to nothing yet by the labels above them."""
+        self._commit()
+        view = self.view
+        file, scale = view.label_file, view.label_file.dpi / 72
+        loose = [
+            i for i in view.label_items if i.label.symbol and not i.label.word.get("component")
+        ]
+        if not loose:
+            self.statusBar().showMessage(
+                "There are no symbols without a component. Mark some with the Symbol tool", 8000
+            )
+            return
+        found = []
+        for number in sorted({item.parentItem().number for item in loose}):
+            items = [i for i in view.label_items if i.parentItem().number == number]
+            page = page_picture(file.page_image(number))
+            found += [(s, page, scale) for s in suggest(items, file.catalog, file.glossary)]
+        if not found:
+            self.statusBar().showMessage("No labels were found above the symbols", 8000)
+            return
+        groups = self.ask_suggestions(found)
+        if groups:
+            components.assign(view, groups)
+            self.docks["Components"].show()
+            self.docks["Components"].raise_()
+            named = sum(len(places) for _name, _type, places in groups)
+            self.statusBar().showMessage(
+                f"{named} symbols now belong to a component, {len(loose) - named} do not", 12000
+            )
+
+    def ask_suggestions(self, found):
+        dialog = SuggestDialog(found, self.view.label_file.catalog, self)
+        return dialog.chosen() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
     def ask_symbols(self, image, found):
         dialog = SymbolReview(image, found, self)
