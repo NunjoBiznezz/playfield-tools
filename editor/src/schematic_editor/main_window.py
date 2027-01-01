@@ -7,8 +7,8 @@ from PySide6.QtCore import QBuffer, QSettings, QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QUndoGroup
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
-    QDockWidget,
     QDialog,
+    QDockWidget,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from .find import FindBar, matches
 from .labels import LabelFile, SaveError
 from .ocr import OcrDialog, OcrJob, missing_tools
 from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
@@ -62,6 +64,11 @@ class MainWindow(QMainWindow):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         column.addWidget(self._build_notice())
+        self.find_bar = FindBar()
+        self.find_bar.changed.connect(lambda: self._find(0))
+        self.find_bar.step.connect(self._find)
+        self.find_bar.closed.connect(self._close_find)
+        column.addWidget(self.find_bar)
         column.addWidget(self.stack)
         self.setCentralWidget(middle)
         self.ocr_job = None
@@ -103,6 +110,7 @@ class MainWindow(QMainWindow):
         self.pages_panel.page_chosen.connect(lambda n: self.view and self.view.go_to_page(n))
         self.output = OutputPanel()
         self.properties = PropertiesPanel()
+        self.properties.join_wanted.connect(self._join)
         self.properties.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
         self.docks = {}
         for name, widget, side in (
@@ -207,7 +215,9 @@ class MainWindow(QMainWindow):
         self.turn_action = add(edit, "Tu&rn Label", self._turn, "R")
         self.redraw_action = add(edit, "Redraw &Box", self._redraw, "B")
         edit.addSeparator()
-        add(edit, "&Find...", keys=std.Find)
+        add(edit, "&Find...", self._open_find, std.Find, needs_labels=True)
+        add(edit, "Find &Next", lambda: self._find(1), std.FindNext, needs_labels=True)
+        add(edit, "Find Pre&vious", lambda: self._find(-1), std.FindPrevious, needs_labels=True)
         add(edit, "Find and &Replace...")
 
         view = bar.addMenu("&View")
@@ -357,6 +367,7 @@ class MainWindow(QMainWindow):
         view.locked = locked
         view.selection_changed.connect(self._show_selection)
         view.labels_changed.connect(self._labels_changed)
+        view.menu_wanted.connect(self._label_menu)
         view.undo_stack.cleanChanged.connect(lambda _clean: self._show_names())
         self.undo_group.addStack(view.undo_stack)
         view.zoom_changed.connect(self._show_zoom)
@@ -611,6 +622,7 @@ class MainWindow(QMainWindow):
         self.position_label.clear()
         self.properties.show_view(view)
         self._show_names()
+        self._update_found()
         if view:
             self.page_box.blockSignals(True)  # setMaximum can change the value
             self.page_box.setMaximum(len(view.pages))
@@ -646,6 +658,7 @@ class MainWindow(QMainWindow):
         if self.sender() is self.view:
             self.properties.show_view(self.view)
             self._selection_actions()
+            self._show_found_count()
 
     def _selection_actions(self):
         chosen = len(self.view.selected_items()) if self.view else 0
@@ -677,6 +690,76 @@ class MainWindow(QMainWindow):
 
     def _labels_changed(self):
         self.properties.refresh()
+        self._update_found()
+
+    def _label_menu(self, position):
+        self.label_menu().popup(position)
+
+    def label_menu(self):
+        menu = QMenu(self)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.addActions([self.check_action, self.join_action])
+        menu.addSeparator()
+        menu.addActions([self.turn_action, self.redraw_action])
+        menu.addSeparator()
+        menu.addAction(self.delete_action)
+        return menu
+
+    # --- finding ---------------------------------------------------------
+
+    def _open_find(self):
+        if not self.show_labels.isChecked():
+            self.show_labels.trigger()
+        self.find_bar.open()
+        self._update_found()
+
+    def _close_find(self):
+        self.find_bar.hide()
+        self._update_found()
+        if self.view:
+            self.view.setFocus()
+
+    def _update_found(self):
+        """Work out again what matches, after the search, the labels or the tab changed."""
+        wanted = self.find_bar.wanted()
+        self.found = []
+        if self.view and self.view.label_file:
+            if wanted:
+                self.found = [i for i in self.view.label_items if matches(i.label, wanted)]
+            self.view.mark_found(set(self.found))
+        self._show_found_count()
+
+    def _show_found_count(self):
+        if not self.find_bar.wanted():
+            text = ""
+        elif not self.found:
+            text = "Not found"
+        else:
+            at = self._found_at()
+            total = len(self.found)
+            text = f"{total} found" if at is None else f"{at + 1} of {total}"
+        self.find_bar.count.setText(text)
+
+    def _found_at(self):
+        """Which match is selected, or None."""
+        chosen = self.view.selected_items() if self.view else []
+        return self.found.index(chosen[0]) if len(chosen) == 1 and chosen[0] in self.found else None
+
+    def _find(self, step):
+        """Go to another match: 1 for the next, -1 for the one before. 0 is for while the
+        search is being typed: stay put if the selected label still matches."""
+        if not self.find_bar.isVisible():
+            self._open_find()
+        self.properties.commit()
+        self._update_found()
+        if not self.found:
+            return
+        at = self._found_at()
+        if at is not None:
+            at += step
+        else:
+            at = -1 if step < 0 else 0
+        self.view.go_to(self.found[at % len(self.found)])
 
     def _commit(self):
         """Apply anything typed but not yet entered."""
