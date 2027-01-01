@@ -269,7 +269,6 @@ class PdfView(QGraphicsView):
         self.scene().setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)
         self.scene().selectionChanged.connect(self._selection_changed)
         self.setBackgroundBrush(QColor("#5b6068"))
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setMouseTracking(True)
         self.setAcceptDrops(False)  # let the window handle dropped files
 
@@ -286,6 +285,9 @@ class PdfView(QGraphicsView):
             self.scene().itemsBoundingRect().adjusted(-PAGE_GAP, -PAGE_GAP, PAGE_GAP, PAGE_GAP)
         )
 
+        self._all = self.scene().sceneRect()
+        self._held = None  # the scene point zoom_at last kept still
+
         self._settle = QTimer(self, singleShot=True, interval=SETTLE_MS)
         self._settle.timeout.connect(self.refresh)
         self.horizontalScrollBar().valueChanged.connect(self._view_moved)
@@ -299,6 +301,34 @@ class PdfView(QGraphicsView):
         return self._zoom
 
     def set_zoom(self, zoom, keep_fit=False):
+        """Zoom about the middle of the view."""
+        self.setSceneRect(self._all)
+        self._set_scale(zoom, keep_fit)
+
+    def zoom_at(self, zoom, position):
+        """Zoom so that what is at `position` in the viewport, such as under the mouse, stays
+        there. Qt's AnchorUnderMouse can't be used: it only knows where the mouse is if it
+        handles every move itself, and it gives way at the edges of the page."""
+        transform = self.viewportTransform()
+        point = self._held
+        if point is None or (transform.map(point) - position).manhattanLength() > 2:
+            point = transform.inverted()[0].map(position)
+        self._held = point  # used again next time, or the rounding would add up to a drift
+        anchor = self.transformationAnchor()
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
+        self._set_scale(zoom)
+        self.setTransformationAnchor(anchor)
+        scale = self.transform().m11()
+        left, top = point.x() * scale - position.x(), point.y() * scale - position.y()
+        # Scrolling stops at the edge of the scene, so make that reach as far as is needed now.
+        size = self.viewport().size()
+        shown = QRectF(left - 1, top - 1, size.width() + 2, size.height() + 2)
+        shown = QRectF(shown.topLeft() / scale, shown.size() / scale)
+        self.setSceneRect(self._all | shown)
+        self.horizontalScrollBar().setValue(round(left))
+        self.verticalScrollBar().setValue(round(top))
+
+    def _set_scale(self, zoom, keep_fit=False):
         if not keep_fit:
             self.fit = None
         self._zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
@@ -309,9 +339,7 @@ class PdfView(QGraphicsView):
 
     def zoom_step(self, factor):
         """Zoom from the menu or toolbar, about the middle of the view."""
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.set_zoom(self._zoom * factor)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.zoom_at(self._zoom * factor, QRectF(self.viewport().rect()).center())
 
     def set_fit(self, fit):
         self.fit = fit
@@ -801,7 +829,7 @@ class PdfView(QGraphicsView):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:  # Cmd on a Mac
             delta = event.angleDelta().y() or event.pixelDelta().y()
             if delta:
-                self.set_zoom(self._zoom * 1.0015**delta)
+                self.zoom_at(self._zoom * 1.0015**delta, event.position())
             event.accept()
         else:
             super().wheelEvent(event)
@@ -811,7 +839,7 @@ class PdfView(QGraphicsView):
             event.type() == QEvent.Type.NativeGesture
             and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture
         ):
-            self.set_zoom(self._zoom * (1 + event.value()))
+            self.zoom_at(self._zoom * (1 + event.value()), event.position())
             return True
         return super().viewportEvent(event)
 
