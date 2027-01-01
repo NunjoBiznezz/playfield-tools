@@ -71,10 +71,11 @@ Tests: `pytest`
   read as text, such as a circle taken for an O. It works on several labels at once
 - The number printed in a coil (M-29-1100) is shown in Properties and the Components
   panel, and every coil can be searched for by it, however it was printed
-- Where things are on the schematic, as in the printed coil tables (23 G), is shown in
+- Where things are on the schematic, as in the printed coil tables (G-23), is shown in
   the Components panel, in Properties and for the mouse in the status bar. It is worked
   out from the grid marks, the letters and numbers along the edges, which have a brown
-  outline. Tick or untick Grid mark in Properties where one was missed or taken wrongly
+  outline. Tick or untick Grid mark in Properties where one was missed or taken wrongly. Ticking it
+  for one that was misread also corrects its text, once enough others are right
 - Names, parts and other names are searchable in the saved PDF, in any viewer
 - Right-click a label for the things you can do with it
 - Checking: N goes to the next unchecked label, the unsure and doubtful ones

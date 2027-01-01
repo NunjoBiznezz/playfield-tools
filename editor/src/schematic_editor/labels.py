@@ -106,8 +106,15 @@ class Label:
     def marked_checked(self):
         return {**self.word, "ok": True}
 
-    def marking_grid(self, yes):
-        return {**self.word, "grid": yes}
+    def marking_grid(self, yes, expected=None):
+        """`expected` is the (text, rotation) it should have, if that is known."""
+        word = {**self.word, "grid": yes}
+        if yes and (expected or self.symbol):
+            text, rotation = expected or (self.mark, self.rotation)
+            for key in ("symbol", "label", "component", "part", "also", "h"):
+                word.pop(key, None)
+            word.update(text=text, r=rotation, src="user", ok=True)
+        return word
 
     def with_mark(self, mark):
         """A symbol with what it is marked with on the schematic, or nothing."""

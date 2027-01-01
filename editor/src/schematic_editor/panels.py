@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
 from . import components
 from .catalog import PARTS, SYMBOLS, by_name, plain
 from .fields import LinesEdit, PickOrType
-from .grid import mark_number
 from .labels import MAX_ALSO, MAX_TEXT
 from .pdf_view import thumbnail, upright
 
@@ -205,7 +204,7 @@ class PropertiesPanel(QWidget):
         form.addRow(self.check_button)
         self.on_grid = QCheckBox("Grid mark (edge of the sheet)")
         self.on_grid.setToolTip(
-            "One of the letters and numbers along the edge that places are given by, as 23 G")
+            "One of the letters and numbers along the edge that places are given by, as G-23")
         self.on_grid.clicked.connect(self._set_on_grid)
         form.addRow(self.on_grid)
         self.symbol_button = QPushButton("Change to Symbol")
@@ -248,7 +247,10 @@ class PropertiesPanel(QWidget):
             form.setRowVisible(box, not drawn)
         grid = self._view.grid_mark(self._item) if label else ""
         marks_grid = bool(grid or (label and label.on_grid))
-        form.setRowVisible(self.on_grid, bool(label and mark_number(label.text)))
+        if len(items) > 1:
+            marks_grid = all(self._view.grid_mark(item) or item.label.on_grid for item in items)
+        form.setRowVisible(
+            self.on_grid, bool(items) and all(self._view.can_mark_grid(item) for item in items))
         self.on_grid.setChecked(marks_grid)
         for box in (self.also, self.belongs, self.part):  # it is no component
             form.setRowVisible(box, not marks_grid and not (drawn and box is self.also))
@@ -289,7 +291,7 @@ class PropertiesPanel(QWidget):
         place = self._view.place_of(self._item) if self._item else ""
         if grid:
             self.summary.setText(f"Grid mark: {grid}. {self.summary.text()}")
-        elif marks_grid:
+        elif marks_grid and label:
             self.summary.setText(
                 "Grid mark, but it is out of step with the others. Is the text right?")
         elif place:
@@ -369,7 +371,7 @@ class PropertiesPanel(QWidget):
 
     def _set_on_grid(self, yes):
         self.commit()
-        self._view.set_on_grid(self._item, yes)
+        self._view.set_on_grid(self._items, yes)
 
     def _make_symbol(self, kind):
         self.commit()
