@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__, components
 from .catalog import SYMBOLS, suggest_name
+from .coil_panel import CoilPanel
 from .component_panel import ComponentsPanel, NewComponentDialog
 from .find import FindBar, matches
 from .glossary_panel import GlossaryPanel, add_entries
@@ -41,7 +42,7 @@ from .suggest_dialog import SuggestDialog, page_picture
 from .symbol_search import Search, SymbolReview, in_lettering
 
 MAX_RECENT = 10
-LAYOUT_VERSION = 2  # raise when docks or toolbars change
+LAYOUT_VERSION = 3  # raise when docks or toolbars change
 
 LOAD_ERRORS = {
     QPdfDocument.Error.InvalidFileFormat: "This is not a PDF, or it is damaged.",
@@ -135,11 +136,15 @@ class MainWindow(QMainWindow):
         self.components.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
         self.components.new_wanted.connect(self._new_component)
         self.components.place_chosen.connect(self._go_to_place)
+        self.coils = CoilPanel()
+        self.coils.place_chosen.connect(self._go_to_place)
+        self.coils.square_chosen.connect(self._go_to_square)
         self.docks = {}
         for name, widget, side in (
             ("Pages", self.pages_panel, area.LeftDockWidgetArea),
             ("Components", self.components, area.LeftDockWidgetArea),
             ("Glossary", self.glossary, area.LeftDockWidgetArea),
+            ("Coils", self.coils, area.LeftDockWidgetArea),
             (
                 "Sections",
                 Placeholder("Named areas of the schematic, such as WIRE COLOR CODE."),
@@ -159,7 +164,7 @@ class MainWindow(QMainWindow):
             self.addDockWidget(side, dock)
             self.docks[name] = dock
         for first, *others in (
-            ("Pages", "Components", "Glossary", "Sections"),
+            ("Pages", "Components", "Glossary", "Coils", "Sections"),
             ("Output", "Word List"),
         ):
             for other in others:
@@ -661,6 +666,7 @@ class MainWindow(QMainWindow):
         self.properties.show_view(view)
         self.components.show_view(view)
         self.glossary.show_view(view)
+        self.coils.show_view(view)
         self._show_names()
         self._update_found()
         if view:
@@ -736,6 +742,7 @@ class MainWindow(QMainWindow):
         self.properties.refresh()
         self.components.rebuild()
         self.glossary.refresh()
+        self.coils.refresh()
         self._show_ocr_state()
         self._update_found()
 
@@ -784,6 +791,11 @@ class MainWindow(QMainWindow):
     def ask_component(self, name, labels):
         dialog = NewComponentDialog(self.view.label_file.catalog, name, labels, self)
         return dialog.choices() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def _go_to_square(self, page, column, row):
+        self._commit()
+        self.view.select_items([])
+        self.view.go_to_square(page, column, row)
 
     def _go_to_place(self, item):
         if not self.show_labels.isChecked():

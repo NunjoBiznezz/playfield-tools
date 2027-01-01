@@ -67,7 +67,7 @@ def link(view, items, name):
     return None
 
 
-def assign(view, groups):
+def assign(view, groups, text="Suggest Components"):
     """Have many symbols belong to components at once, making the ones that are missing.
     `groups` is [(component name, type if it is new, [(item, part, label)])]."""
     catalog, changes = view.label_file.catalog, []
@@ -83,7 +83,7 @@ def assign(view, groups):
                 word["label"] = mark[:MAX_NAME]
             changes.append((item, tidy_part(word)))
     if changes:
-        _push(view, "Suggest Components", catalog, changes)
+        _push(view, text, catalog, changes)
 
 
 def set_part(view, items, part):

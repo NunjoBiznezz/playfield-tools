@@ -130,6 +130,22 @@ class Grid:
                 return mark, Counter(other.rotation for other in self._marks[along]).most_common(1)[0][0]
         return None
 
+    def position(self, box):
+        """(column, row) of the middle of a box, as numbers with fractions: 2.5 is between B
+        and C. None for one that isn't known."""
+        return tuple(
+            None if scale is None else ((low + high) / 2 - scale.start) / scale.step
+            for scale, low, high in (
+                (self.across, box[0], box[2]), (self.down, box[1], box[3]))
+        )
+
+    def middle(self, column, row):
+        """The point in the middle of a square, given as numbers. None for what isn't known."""
+        return tuple(
+            None if scale is None or n is None else scale.start + scale.step * n
+            for scale, n in ((self.across, column), (self.down, row))
+        )
+
     def place(self, box):
         """Where the middle of a box is, as G-23. Row 23 or Column G if only that is known,
         and "" if neither is."""
