@@ -243,8 +243,18 @@ def test_second_row_of_a_unit_and_stray_circles():
     assert len(found) == 10
 
 
+def test_what_is_printed_beside_a_contact_is_kept():
+    places = [(100 + 16 * n, 100) for n in range(5)]
+    beside = [label(t, x + 1, 105, 7, ok=True) for t, (x, _) in zip(("20", "19", "B", "0"), places)]
+    found = names([label("BALL COUNT UNIT", 110, 80, 80), *beside, *contacts(places)])
+    assert [part for _, part, _ in found] == [
+        "Contact A1 (20)", "Contact A2 (19)", "Contact A3 (B)", "Contact A4 (0)", "Contact A5"]
+
+
 def test_an_o_in_a_name_is_no_contact():
     box = (110, 101, 116, 107)
-    assert in_lettering(box, [label("DOOR", 100, 100, 30, ok=False).label])
-    assert not in_lettering(box, [label("O", 108, 100, 10, ok=False).label])
+    assert in_lettering(box, [label("DOOR", 100, 100, 30).label])
+    assert in_lettering(box, [label("9", 109, 100, 8).label])  # the number in a lamp
+    assert not in_lettering(box, [label("O", 108, 100, 10).label])
+    assert not in_lettering(box, [label("2", 112, 103, 8).label])  # printed against it
     assert not in_lettering(box, [label("DOOR", 200, 100).label])

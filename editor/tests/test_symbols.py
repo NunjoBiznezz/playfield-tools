@@ -221,3 +221,36 @@ def test_review_moves_between_kinds(app, drawn):
     dialog.move_selected()
     assert dialog.chosen() == [((100, 100, 140, 130), "switch-closed", False)]
     assert "1 of 1" in dialog.tabs.tabText(1)
+
+
+def test_change_labels_to_symbols(opened):
+    view = opened.view
+    before = [item.label.word for item in view.label_items]
+    view.select_items(view.label_items[1:3])
+    opened.properties.symbol_button.menu().actions()[3].trigger()
+    assert [item.label.symbol for item in view.label_items] == ["", "contact", "contact"]
+    assert view.label_items[1].label.word["box"] == before[1]["box"]
+    assert opened.properties.symbol.isVisibleTo(opened.properties)
+    assert not opened.properties.symbol_button.isVisibleTo(opened.properties)
+    view.undo_stack.undo()
+    assert [item.label.word for item in view.label_items] == before
+
+
+def test_change_to_symbol_from_the_right_click_menu(opened):
+    pick(opened, 0)
+    menu = opened.label_menu()
+    kinds = next(a.menu() for a in menu.actions() if a.text() == "Change to Symbol")
+    next(a for a in kinds.actions() if a.text() == "Lamp").trigger()
+    assert opened.view.label_items[0].label.symbol == "lamp"
+    assert "Change to Symbol" not in [a.text() for a in opened.label_menu().actions()]
+
+
+def test_contact_takes_the_place_of_the_o_it_was_read_as(opened):
+    view, file = opened.view, opened.view.label_file
+    view.add_label(0, (301, 301, 309, 309), "O")
+    view.add_label(0, (310, 305, 318, 313), "2")
+    view.add_symbols([file.new_symbol(0, (300, 300, 310, 310), "contact")], [0])
+    texts = [item.label.text for item in view.label_items]
+    assert "O" not in texts and "2" in texts and len(symbols(opened)) == 1
+    view.undo_stack.undo()
+    assert "O" in [item.label.text for item in view.label_items] and not symbols(opened)

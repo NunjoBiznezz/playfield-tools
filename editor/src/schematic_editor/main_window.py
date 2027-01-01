@@ -805,6 +805,12 @@ class MainWindow(QMainWindow):
         menu.addAction(self.delete_action)
         if self.similar_action.isEnabled():
             menu.insertAction(self.check_action, self.similar_action)
+        view = self.view
+        if any(not item.label.symbol for item in view.selected_items()):
+            kinds = QMenu("Change to Symbol", menu)
+            for kind, title in SYMBOLS.items():
+                kinds.addAction(title, lambda kind=kind: (self._commit(), view.make_symbols(kind)))
+            menu.insertMenu(self.delete_action, kinds)
         return menu
 
     # --- symbols ---------------------------------------------------------

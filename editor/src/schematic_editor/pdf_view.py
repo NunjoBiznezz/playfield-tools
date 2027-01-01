@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 from .catalog import SYMBOLS
 from .grid import Grid
 from .labels import MAX_TEXT
-from .suggest import coil_number_in
+from .suggest import coil_number_in, is_circle
 
 PAGE_GAP = 18  # points between pages
 BASE_PIXELS = 2000  # long edge of the whole-page image
@@ -785,7 +785,24 @@ class PdfView(QGraphicsView):
         """Add symbols in one undo step, each on the page with the number beside it."""
         items = [LabelItem(label, self.pages[page]) for label, page in zip(labels, pages)]
         text = "Add Symbol" if len(items) == 1 else "Add Symbols"
-        self.undo_stack.push(ReplaceLabels(self, text, new=items, select=select))
+        # A circle that OCR took for an O is now this instead.
+        old = [
+            other for other in self.label_items
+            if is_circle(other.label.text) and any(
+                item.label.symbol == "contact" and item.parentItem() is other.parentItem()
+                and item.rect.contains(other.rect.center()) for item in items
+            )
+        ]
+        self.undo_stack.push(ReplaceLabels(self, text, old=old, new=items, select=select))
+
+    def make_symbols(self, kind):
+        """Turn the selected labels into symbols, where OCR read a drawing as lettering."""
+        changes = [
+            (item, item.label.as_symbol(kind)) for item in self.selected_items()
+            if not item.label.symbol
+        ]
+        if changes:
+            self.undo_stack.push(ChangeLabels(self, "Change to Symbol", changes))
 
     def set_symbol(self, items, kind):
         """Change what symbols show."""

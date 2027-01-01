@@ -95,6 +95,13 @@ class Label:
     def marked_checked(self):
         return {**self.word, "ok": True}
 
+    def as_symbol(self, kind):
+        """For a drawing that OCR took for lettering."""
+        word = {**self.word, "text": "", "symbol": kind, "conf": 100, "r": 0, "ok": True}
+        word.pop("also", None)
+        word.pop("h", None)
+        return word
+
 
 class LabelFile:
     """The labels of one PDF: `pages` is a list of labels for each page."""

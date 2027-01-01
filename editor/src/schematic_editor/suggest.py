@@ -28,8 +28,11 @@ NEXT = 38  # from one wiper contact to the next in a row, with one missing betwe
 LEVEL = 4  # how far it may be out of line
 UNEVEN = 0.3  # of the usual space
 ROW = 4  # the fewest that are taken to be a row
+CLOSE = 4  # from a wiper contact to what is printed beside it
 BESIDE = 24  # from a row to the name of its unit
 OFTEN = 3  # a name read this many times is taken to be right
+
+VALUE_TEXT = re.compile(r"\d{1,3}|[A-Z]{1,2}\d?")  # 20, B, and not a wire color or a misreading
 
 # A wire color by the look of it, even if misread: B-, 8-Y, GREY-0
 WIRE = re.compile(r"\W*[A-Z0-9]{1,4}\W*[-=]\W*[A-Z0-9]{0,4}\W*", re.IGNORECASE)
@@ -179,6 +182,41 @@ def _settle(names, sure, known):
     return settled
 
 
+def is_short(text):
+    """Whether it can be what is printed beside a wiper contact: 20, or B."""
+    return 1 <= sum(c.isalnum() for c in text) <= 3
+
+
+def is_circle(text):
+    """Whether it can be a drawn circle that OCR took for a letter."""
+    return letters(text) in ("O", "0")
+
+
+def values(contacts, labels):
+    """{id of a wiper contact: what is printed beside it}. Each label goes with the contact it
+    is closest to, and each contact has one at most."""
+    pairs = []
+    for label in labels:
+        if not VALUE_TEXT.fullmatch(label.text.strip(" .,()")):
+            continue
+        for item in contacts:
+            box = item.label.box
+            if is_circle(label.text) and _inside(label.box, box):
+                continue  # the contact itself
+            across, down = _gap(box, label.box), _gap(box[1:] + box[:1], label.box[1:] + label.box[:1])
+            space = max(across, 0) + max(down, 0)
+            if space < CLOSE:
+                middles = sum(
+                    abs(box[n] + box[n + 2] - label.box[n] - label.box[n + 2]) for n in (0, 1))
+                pairs.append((space, middles, id(item), id(label), label.text.strip(" .,()")))
+    found, used = {}, set()
+    for _space, _middles, item, label, text in sorted(pairs):
+        if item not in found and label not in used:
+            found[item] = text
+            used.add(label)
+    return found
+
+
 def rows(items):
     """Wiper contacts in the rows, or columns, that they are drawn in. Two columns side by
     side also make many short rows, so each contact goes with the longest it is part of."""
@@ -314,8 +352,8 @@ def suggest(items, catalog, glossary):
             continue
         labels = [label for line in above for label in line.labels]
         belongs = {label.word.get("component") for label in labels} - {None}
-        if len(belongs) == 1 and (id := belongs.pop()) in catalog.entries:
-            name, sure = catalog.entries[id]["name"], True
+        if len(belongs) == 1 and (owner := belongs.pop()) in catalog.entries:
+            name, sure = catalog.entries[owner]["name"], True
         else:
             also = labels[0].also if len(labels) == 1 else []
             whole = SimpleNamespace(text=printed, also=also)
@@ -333,8 +371,8 @@ def suggest(items, catalog, glossary):
         label = _unit_beside(row, lettering, glossary)
         loose = [item for item in row if not item.label.word.get("component")]
         if label and loose:
-            id = label.word.get("component")
-            known_name = catalog.entries[id]["name"] if id in catalog.entries else ""
+            owner = label.word.get("component")
+            known_name = catalog.entries[owner]["name"] if owner in catalog.entries else ""
             name = known_name or suggest_name(label, glossary.expand(label.text))
             banks.append((_numbered(row, loose), name, label.text, label.box, bool(known_name) or label.checked))
             names[name] += 1
@@ -357,12 +395,16 @@ def suggest(items, catalog, glossary):
         used.add((plain(name), part.casefold()))
         result.append(Suggestion(item, name, part, printed, box, name in good))
     banks.sort(key=lambda bank: bank[0][0][1].label.box[1])
+    beside = values([item for item in symbols if item.label.symbol == "contact"], lettering)
     for row, name, printed, box, _sure in banks:
         name = settled[name]
         taken = {part for owner, part in used if owner == plain(name)}
-        bank = next(letter for letter in part_letters() if f"contact {letter}1".lower() not in taken)
+        bank = next(letter for letter in part_letters() if not any(
+            re.match(rf"contact {letter}\d", part, re.IGNORECASE) for part in taken))
         for n, item in row:
             part = f"Contact {bank}{n}"
+            if id(item) in beside:
+                part += f" ({beside[id(item)]})"
             used.add((plain(name), part.casefold()))
             result.append(Suggestion(item, name, part, printed, box, name in good))
     return result

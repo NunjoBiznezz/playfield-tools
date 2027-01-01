@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QListView,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -192,6 +193,13 @@ class PropertiesPanel(QWidget):
         form.addRow(self.reads_as)
         form.addRow("Text runs", self.direction)
         form.addRow(self.check_button)
+        self.symbol_button = QPushButton("Change to Symbol")
+        self.symbol_button.setToolTip("For a drawing, such as a circle, that was read as text")
+        menu = QMenu(self.symbol_button)
+        for kind, title in SYMBOLS.items():
+            menu.addAction(title, lambda kind=kind: self._make_symbol(kind))
+        self.symbol_button.setMenu(menu)
+        form.addRow(self.symbol_button)
         self.belongs = PickOrType("Component or unit")
         self.part = PickOrType("Coil, Switch A, ...")
         for box in (self.belongs, self.part):
@@ -223,6 +231,7 @@ class PropertiesPanel(QWidget):
             form.setRowVisible(box, drawn)
         for box in (self.text, self.also, self.direction, self.check_button):
             form.setRowVisible(box, not drawn)
+        form.setRowVisible(self.symbol_button, bool(items) and not drawn)
         self.symbol.setCurrentIndex(self.symbol.findData(kinds.pop()) if len(kinds) == 1 else -1)
         self.preview.show_item(self._view, self._item)
         form.setRowVisible(self.preview, self._item is not None)
@@ -324,6 +333,10 @@ class PropertiesPanel(QWidget):
             self.refresh()
         else:
             self._view.edit_label(self._item, text, also)
+
+    def _make_symbol(self, kind):
+        self.commit()
+        self._view.make_symbols(kind)
 
     def _set_symbol(self, index):
         self.commit()
