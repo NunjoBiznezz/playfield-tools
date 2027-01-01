@@ -202,6 +202,10 @@ class PropertiesPanel(QWidget):
         form.addRow(self.reads_as)
         form.addRow("Text runs", self.direction)
         form.addRow(self.check_button)
+        self.note = QCheckBox("Note (not part of the machine)")
+        self.note.setToolTip("Only informs, like the name of the game or the maker's address")
+        self.note.clicked.connect(self._set_note)
+        form.addRow(self.note)
         self.on_grid = QCheckBox("Grid mark (edge of the sheet)")
         self.on_grid.setToolTip(
             "One of the letters and numbers along the edge that places are given by, as G-23")
@@ -252,9 +256,14 @@ class PropertiesPanel(QWidget):
         form.setRowVisible(
             self.on_grid, bool(items) and all(self._view.can_mark_grid(item) for item in items))
         self.on_grid.setChecked(marks_grid)
+        note = bool(items) and all(item.label.is_note for item in items)
+        form.setRowVisible(
+            self.note, bool(items) and not marks_grid and not any(i.label.symbol for i in items))
+        self.note.setChecked(note)
         for box in (self.also, self.belongs, self.part):  # it is no component
-            form.setRowVisible(box, not marks_grid and not (drawn and box is self.also))
-        form.setRowVisible(self.symbol_button, bool(items) and not drawn and not marks_grid)
+            hidden = drawn if box is self.also else note
+            form.setRowVisible(box, not marks_grid and not hidden)
+        form.setRowVisible(self.symbol_button, bool(items) and not drawn and not marks_grid and not note)
         self.symbol.setCurrentIndex(self.symbol.findData(kinds.pop()) if len(kinds) == 1 else -1)
         self.preview.show_item(self._view, self._item)
         form.setRowVisible(self.preview, self._item is not None)
@@ -289,6 +298,8 @@ class PropertiesPanel(QWidget):
                 else "Nothing selected"
             )
         place = self._view.place_of(self._item) if self._item else ""
+        if note:
+            self.summary.setText(f"Note. {self.summary.text()}")
         if grid:
             self.summary.setText(f"Grid mark: {grid}. {self.summary.text()}")
         elif marks_grid and label:
@@ -368,6 +379,10 @@ class PropertiesPanel(QWidget):
             self.refresh()
         else:
             self._view.edit_label(self._item, text, also)
+
+    def _set_note(self, yes):
+        self.commit()
+        self._view.set_note(self._items, yes)
 
     def _set_on_grid(self, yes):
         self.commit()

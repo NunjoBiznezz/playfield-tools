@@ -8,6 +8,11 @@ from .pdf_view import ChangeLabels
 
 
 def _push(view, text, catalog, changes=()):
+    # What belongs to something is no longer just a note.
+    changes = [
+        (item, {k: v for k, v in word.items() if k != "note" or "component" not in word})
+        for item, word in changes
+    ]
     view.undo_stack.push(ChangeLabels(view, text, changes, catalog))
 
 

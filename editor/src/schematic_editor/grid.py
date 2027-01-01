@@ -72,7 +72,7 @@ class Grid:
         size = width, height
         possible = [
             (label, *mark) for label in labels
-            if label.on_grid is not False and (mark := mark_number(label.text))
+            if label.on_grid is not False and not label.is_note and (mark := mark_number(label.text))
         ]
         found = []
         for along in (0, 1):  # marks spaced out across the page, or down it

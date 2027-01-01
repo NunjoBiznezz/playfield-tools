@@ -811,6 +811,11 @@ class MainWindow(QMainWindow):
             for kind, title in SYMBOLS.items():
                 kinds.addAction(title, lambda kind=kind: (self._commit(), view.make_symbols(kind)))
             menu.insertMenu(self.delete_action, kinds)
+            labels = [item for item in view.selected_items() if not item.label.symbol]
+            note = QAction("Note", menu, checkable=True)
+            note.setChecked(all(item.label.is_note for item in labels))
+            note.triggered.connect(lambda yes: (self._commit(), view.set_note(labels, yes)))
+            menu.insertAction(self.delete_action, note)
         return menu
 
     # --- symbols ---------------------------------------------------------

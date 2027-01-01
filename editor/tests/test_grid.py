@@ -10,7 +10,8 @@ WIDTH, HEIGHT = 1000, 3000
 
 
 def mark(text, x, y, on_grid=None):
-    return SimpleNamespace(text=text, box=(x - 5, y - 5, x + 5, y + 5), on_grid=on_grid, rotation=90)
+    return SimpleNamespace(text=text, box=(x - 5, y - 5, x + 5, y + 5), on_grid=on_grid, rotation=90,
+                           is_note=False)
 
 
 def side(numbers, step=120, x=10):

@@ -21,6 +21,8 @@ A word:  {"text": "FUSE", "conf": 97, "r": 0, "box": [x0, y0, x1, y1],
             A symbol can have a "label", what it is marked with on the schematic, such as 20.
             Since data version 3, which is only used for a PDF that has any.
 
+    note  - (optional) true if it only informs, like the name of the game or its maker's
+            address, and is no part of the machine
     grid  - (optional) whether this is one of the letters and numbers along the edge of the
             sheet, which places are given by (G-23). Only where somebody has said so; the
             editor works out the rest

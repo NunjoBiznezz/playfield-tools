@@ -330,7 +330,7 @@ def suggest(items, catalog, glossary):
 
     words = [
         item.label for item in items
-        if not item.label.symbol and item.label.rotation == 0
+        if not item.label.symbol and not item.label.is_note and item.label.rotation == 0
         and may_name(item.label)
     ]
     colors = glossary if glossary.colors else Glossary(WILLIAMS)
@@ -366,7 +366,7 @@ def suggest(items, catalog, glossary):
     names = Counter()
     for item, name, *_rest in read:
         names[name] += 3 if item.label.symbol == "coil" else 1
-    lettering = [item.label for item in items if not item.label.symbol]
+    lettering = [i.label for i in items if not i.label.symbol and not i.label.is_note]
     banks = []  # the same for rows of wiper contacts
     for row in rows([item for item in symbols if item.label.symbol == "contact"]):
         label = _unit_beside(row, lettering, glossary)
