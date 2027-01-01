@@ -106,9 +106,21 @@ class Label:
     def marked_checked(self):
         return {**self.word, "ok": True}
 
+    @property
+    def is_note(self):
+        """Whether it only informs, like the name of the game, and is no part of anything."""
+        return bool(self.word.get("note"))
+
+    def marking_note(self, yes):
+        drop = ("note", "component", "part", "grid") if yes else ("note",)
+        word = {k: v for k, v in self.word.items() if k not in drop}
+        return {**word, "note": True} if yes else word
+
     def marking_grid(self, yes, expected=None):
         """`expected` is the (text, rotation) it should have, if that is known."""
         word = {**self.word, "grid": yes}
+        if yes:
+            word.pop("note", None)
         if yes and (expected or self.symbol):
             text, rotation = expected or (self.mark, self.rotation)
             for key in ("symbol", "label", "component", "part", "also", "h"):
@@ -123,8 +135,8 @@ class Label:
     def as_symbol(self, kind, mark=""):
         """For a drawing that OCR took for lettering."""
         word = {**self.word, "text": "", "symbol": kind, "conf": 100, "r": 0, "ok": True}
-        word.pop("also", None)
-        word.pop("h", None)
+        for key in ("also", "h", "note"):
+            word.pop(key, None)
         if mark:
             word["label"] = mark
         return word
@@ -232,6 +244,8 @@ class LabelFile:
         also = list(dict.fromkeys(term for word in words for term in word.get("also", [])))
         if also:
             joined["also"] = also[:MAX_ALSO]
+        if all(label.is_note for label in labels):
+            joined["note"] = True
         for field in ("component", "part"):  # kept where the words agree
             values = {word[field] for word in words if word.get(field)}
             if len(values) == 1:

@@ -50,6 +50,7 @@ LABEL_COLOURS = {
     "symbol": QColor("#8a4fd0"),
 }
 GRID_COLOUR = QColor("#7a4a1e")
+NOTE_COLOUR = QColor("#6b7078")
 SELECTED_COLOUR = QColor("#c2188f")
 FOUND_COLOUR = QColor(255, 214, 0, 115)
 LINKED_COLOUR = QColor(0, 170, 190, 90)
@@ -186,6 +187,8 @@ class LabelItem(QGraphicsItem):
         view = widget.parent() if widget else None
         if not selected and isinstance(view, PdfView) and view.grid_mark(self):
             colour = QColor(GRID_COLOUR)
+        elif not selected and self.label.is_note and self.label.checked:
+            colour = QColor(NOTE_COLOUR)  # until then, how well it was read matters more
         if not selected:
             # Fade when zoomed out, so the boxes don't hide the drawing.
             zoom = painter.worldTransform().m11()
@@ -458,6 +461,12 @@ class PdfView(QGraphicsView):
     def grid_mark(self, item):
         """Column B or Row 8 for a label along the edge that marks the sheet's grid, or ""."""
         return self._grid(item.parentItem().number).name(item.label)
+
+    def set_note(self, items, yes):
+        """Say that labels only inform and are no part of the machine, or that they are."""
+        changes = [(i, i.label.marking_note(yes)) for i in items if not i.label.symbol]
+        text = "Mark as Note" if yes else "Mark as Not a Note"
+        self.undo_stack.push(ChangeLabels(self, text, changes))
 
     def can_mark_grid(self, item):
         """Whether it reads as a grid mark, or is where one should be."""

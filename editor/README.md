@@ -67,6 +67,9 @@ Tests: `pytest`
   the unit named beside their row and numbered along it: Ball Count Unit, Contact A3. To find them, draw the box round just
   the circle. Each gets the number or letter printed beside it as its label, which can be
   changed or left blank in Properties
+- Note, in Properties and on the right-click menu, is for what only informs: the name and
+  number of the game, the maker's address. Notes have a grey outline once checked, can be
+  searched for, and are never taken for the name of a component
 - Change to Symbol, in Properties and on the right-click menu, is for a drawing that was
   read as text, such as a circle taken for an O. It works on several labels at once
 - The number printed in a coil (M-29-1100) is shown in Properties and the Components
