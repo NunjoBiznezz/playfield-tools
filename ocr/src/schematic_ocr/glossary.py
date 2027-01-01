@@ -91,6 +91,11 @@ class Glossary:
         self._color = {letters(p): (p, m) for p, m in self.colors if letters(p) and m.strip()}
         for p, m in self.colors:  # one that is already spelled out
             self._color.setdefault(letters(m), (p, m))
+        if self._color:
+            # A color spelled out needs no table: Williams' own leaves out Grey, and uses it.
+            for _, m in WILLIAMS["colors"]:
+                self._color.setdefault(letters(m), (m, m))
+            self._color.setdefault("GRAY", self._color["GREY"])
 
     def __bool__(self):
         return bool(self.abbreviations or self.colors)
