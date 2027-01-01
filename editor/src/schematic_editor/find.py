@@ -1,19 +1,14 @@
 """Finding labels: the bar above the page, and what counts as a match."""
 
-import re
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton
 
-
-def plain(text):
-    """Without case, spaces or full stops, so "gate re" finds GATE RE. and G.ATERE."""
-    return re.sub(r"[\s.]", "", text).casefold()
+from .catalog import plain
 
 
-def matches(label, wanted):
-    """Whether a label says `wanted` (already plain) in its text or its look-ups."""
-    return any(wanted in plain(text) for text in (label.text, *label.also))
+def matches(terms, wanted):
+    """Whether any of a label's terms says `wanted` (already plain)."""
+    return any(wanted in plain(term) for term in terms)
 
 
 class FindBox(QLineEdit):

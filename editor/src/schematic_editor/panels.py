@@ -1,4 +1,4 @@
-"""Panels around the canvas. Pages, Properties and Output work so far."""
+"""Panels around the canvas: Pages, Properties and Output."""
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPainter, QPixmap
@@ -16,6 +16,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import components
+from .catalog import PARTS, by_name, plain
+from .fields import LinesEdit, PickOrType
 from .labels import MAX_ALSO, MAX_TEXT
 from .pdf_view import thumbnail
 
@@ -80,17 +83,6 @@ class Placeholder(QWidget):
 DIRECTIONS = {0: "Across", 90: "Down the page", 270: "Up the page", 180: "Upside down"}
 
 
-class AlsoEdit(QPlainTextEdit):
-    """A multi-line box that, like QLineEdit, says when you leave it."""
-
-    editing_finished = Signal()
-
-    def focusOutEvent(self, event):
-        super().focusOutEvent(event)
-        if event.reason() != Qt.FocusReason.PopupFocusReason:
-            self.editing_finished.emit()
-
-
 class PropertiesPanel(QWidget):
     """Shows the selected label and edits its wording."""
 
@@ -100,12 +92,14 @@ class PropertiesPanel(QWidget):
     def __init__(self):
         super().__init__()
         self._view = self._item = None
+        self._items = []
+        self._shown_link = self._shown_part = ""
         form = QFormLayout(self)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.summary = QLabel(wordWrap=True)
         self.text = QLineEdit(maxLength=MAX_TEXT)
-        self.also = AlsoEdit(maximumHeight=90, tabChangesFocus=True)
+        self.also = LinesEdit(maximumHeight=90)
         self.direction = QComboBox()
         for rotation, name in DIRECTIONS.items():
             self.direction.addItem(name, rotation)
@@ -124,10 +118,13 @@ class PropertiesPanel(QWidget):
         form.addRow("Also searchable as (one per line)", self.also)
         form.addRow("Text runs", self.direction)
         form.addRow(self.check_button)
-        # In the plan, but not in the PDF's data yet.
-        form.addRow("Belongs to", QLineEdit(enabled=False))
-        form.addRow("Part", QLineEdit(enabled=False))
-        form.addRow("Notes", QPlainTextEdit(enabled=False, maximumHeight=90))
+        self.belongs = PickOrType("Component or unit")
+        self.part = PickOrType("Coil, Switch A, ...")
+        for box in (self.belongs, self.part):
+            box.done.connect(self.commit)
+            box.entered.connect(lambda: self._view and self._view.setFocus())
+        form.addRow("Belongs to", self.belongs)
+        form.addRow("Part", self.part)
         self.show_view(None)
 
     def show_view(self, view):
@@ -135,11 +132,12 @@ class PropertiesPanel(QWidget):
         self.commit()
         items = view.selected_items() if view else []
         self._view = view
+        self._items = items
         self._item = items[0] if len(items) == 1 else None
         self.refresh()
 
     def refresh(self):
-        items = self._view.selected_items() if self._view else []
+        items = self._items
         label = self._item.label if self._item else None
         self.text.setText(label.text if label else "")
         self.text.setCursorPosition(0)
@@ -163,8 +161,52 @@ class PropertiesPanel(QWidget):
                 else "Nothing selected"
             )
 
+        self._show_link(items)
+
+    def _show_link(self, items):
+        file = self._view.label_file if self._view else None
+        self.belongs.setEnabled(bool(items))
+        self.part.setEnabled(bool(items))
+        entries = file.catalog.entries if file else {}
+        names = [entry["name"] for entry in sorted(entries.values(), key=by_name)]
+        links = {entries.get(i.label.word.get("component"), {}).get("name", "") for i in items}
+        parts = {item.label.word.get("part", "") for item in items}
+        used = {i.label.word["part"] for i in self._view.label_items if "part" in i.label.word} if file else set()
+        # Blank, with a hint, when the selected labels differ.
+        for box, values, choices, hint in (
+            (self.belongs, links, names, "Component or unit"),
+            (self.part, parts, [*PARTS, *sorted(used - set(PARTS))], "Coil, Switch A, ..."),
+        ):
+            box.lineEdit().setPlaceholderText("Several" if len(values) > 1 else hint)
+            box.show_choice(values.pop() if len(values) == 1 else "", choices)
+        self._shown_link, self._shown_part = self.belongs.text(), self.part.text()
+
     def commit(self):
-        """Apply what has been typed, if it differs from the label."""
+        """Apply what has been typed, if it differs from what was shown."""
+        # Read it all first: applying one change shows every field again.
+        link, part = self.belongs.text(), self.part.text()
+        new_link, new_part = link != self._shown_link, part != self._shown_part
+        self._shown_link, self._shown_part = link, part
+        self._commit_text()
+        if new_link and self._items:
+            self._commit_link(link)
+        if new_part and self._items:
+            if all("component" in item.label.word for item in self._items):
+                components.set_part(self._view, self._items, part)
+            else:
+                self.message.emit("Say what it belongs to first, then which part")
+                self.refresh()
+
+    def _commit_link(self, name):
+        made = components.link(self._view, self._items, name)
+        if made:
+            entry = self._view.label_file.catalog.entries[made]
+            kind = "unit" if made.startswith("u") else entry.get("type", "component").lower()
+            self.message.emit(f"Made a new {kind}: {entry['name']}")
+        elif plain(name):
+            self.refresh()  # to show its name as it is written
+
+    def _commit_text(self):
         if self._item is None:
             return
         label = self._item.label
@@ -177,9 +219,7 @@ class PropertiesPanel(QWidget):
             self.message.emit("A label needs some text, so the old text was kept. Use Edit > Delete to remove it")
             self.refresh()
             return
-        # Commas separate too, as in the browser editor.
-        words = [word.strip() for word in typed[1].replace(",", "\n").splitlines()]
-        also = list(dict.fromkeys(word for word in words if word))
+        also = self.also.lines()
         if len(also) > MAX_ALSO:
             self.message.emit(f"Only the first {MAX_ALSO} also-searchable words were kept")
             also = also[:MAX_ALSO]

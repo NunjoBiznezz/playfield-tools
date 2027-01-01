@@ -65,6 +65,9 @@ def main(argv):
         data, jpegs = read_pdf(path)
     except (ValueError, OSError) as e:
         sys.exit(f"Error: {e}")
+    if data.get("components") or data.get("units"):
+        sys.exit("Error: this PDF has components in it, and saving from this editor would lose "
+                 "their links to the labels. Open it in the Schematic Editor instead.")
     page_html = resources.files(__package__).joinpath("editor.html").read_bytes()
     lock = threading.Lock()
 

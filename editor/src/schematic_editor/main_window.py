@@ -27,7 +27,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __version__
+from . import __version__, components
+from .catalog import suggest_name
+from .component_panel import ComponentsPanel, NewComponentDialog
 from .find import FindBar, matches
 from .labels import LabelFile, SaveError
 from .ocr import OcrDialog, OcrJob, missing_tools
@@ -112,14 +114,14 @@ class MainWindow(QMainWindow):
         self.properties = PropertiesPanel()
         self.properties.join_wanted.connect(self._join)
         self.properties.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
+        self.components = ComponentsPanel()
+        self.components.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
+        self.components.new_wanted.connect(self._new_component)
+        self.components.place_chosen.connect(self._go_to_place)
         self.docks = {}
         for name, widget, side in (
             ("Pages", self.pages_panel, area.LeftDockWidgetArea),
-            (
-                "Components",
-                Placeholder("Relays, coils, switches and units, each with every place it appears."),
-                area.LeftDockWidgetArea,
-            ),
+            ("Components", self.components, area.LeftDockWidgetArea),
             (
                 "Sections",
                 Placeholder("Named areas of the schematic, such as WIRE COLOR CODE."),
@@ -252,7 +254,9 @@ class MainWindow(QMainWindow):
             schematic, "&Mark Checked", self._mark_checked, "C", needs_labels=True
         )
         schematic.addSeparator()
-        add(schematic, "New &Component...")
+        self.new_component_action = add(
+            schematic, "New &Component...", self._new_component, "K", needs_labels=True
+        )
         add(schematic, "S&uggest Components")
         add(schematic, "&Apply Glossary")
         schematic.addSeparator()
@@ -621,6 +625,7 @@ class MainWindow(QMainWindow):
         self.pages_panel.show_view(view)
         self.position_label.clear()
         self.properties.show_view(view)
+        self.components.show_view(view)
         self._show_names()
         self._update_found()
         if view:
@@ -657,6 +662,7 @@ class MainWindow(QMainWindow):
     def _show_selection(self):
         if self.sender() is self.view:
             self.properties.show_view(self.view)
+            self.components.follow_selection()
             self._selection_actions()
             self._show_found_count()
 
@@ -690,7 +696,35 @@ class MainWindow(QMainWindow):
 
     def _labels_changed(self):
         self.properties.refresh()
+        self.components.rebuild()
         self._update_found()
+
+    # --- components ------------------------------------------------------
+
+    def _new_component(self):
+        self._commit()
+        items = self.view.selected_items()
+        name = suggest_name(items[0].label) if items else ""
+        choices = self.ask_component(name, len(items))
+        if choices is None:
+            return
+        known = self.view.label_file.catalog.find(choices["name"])
+        if known:
+            components.link(self.view, items, choices["name"])
+        else:
+            known = components.create(self.view, items=items, **choices)
+        self.docks["Components"].show()
+        self.docks["Components"].raise_()
+        self.components.choose(known)
+
+    def ask_component(self, name, labels):
+        dialog = NewComponentDialog(self.view.label_file.catalog, name, labels, self)
+        return dialog.choices() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def _go_to_place(self, item):
+        if not self.show_labels.isChecked():
+            self.show_labels.trigger()
+        self.view.go_to(item)
 
     def _label_menu(self, position):
         self.label_menu().popup(position)
@@ -699,6 +733,8 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.aboutToHide.connect(menu.deleteLater)
         menu.addActions([self.check_action, self.join_action])
+        menu.addSeparator()
+        menu.addAction(self.new_component_action)
         menu.addSeparator()
         menu.addActions([self.turn_action, self.redraw_action])
         menu.addSeparator()
@@ -724,8 +760,9 @@ class MainWindow(QMainWindow):
         wanted = self.find_bar.wanted()
         self.found = []
         if self.view and self.view.label_file:
+            terms = self.view.label_file.terms
             if wanted:
-                self.found = [i for i in self.view.label_items if matches(i.label, wanted)]
+                self.found = [i for i in self.view.label_items if matches(terms(i.label), wanted)]
             self.view.mark_found(set(self.found))
         self._show_found_count()
 
@@ -766,6 +803,7 @@ class MainWindow(QMainWindow):
         if self.view:
             self.view.finish_typing()
         self.properties.commit()
+        self.components.commit()
 
     def _undo(self):
         self._commit()  # so half-typed text is what gets undone

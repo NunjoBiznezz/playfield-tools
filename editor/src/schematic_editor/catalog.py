@@ -1,0 +1,112 @@
+"""Components and units: what they are.
+
+A component is one relay, coil, switch, lamp and so on. It is defined once, and any number
+of labels can belong to it. A unit (the Bonus Unit) is an assembly that components are part
+of. The format is described in schematic_ocr.pdfdata; components.py makes the changes.
+"""
+
+import re
+
+TYPES = ("Relay", "Coil", "Switch", "Lamp", "Motor", "Fuse", "Transformer")
+LOCATIONS = ("Playfield", "Backbox", "Bottom panel", "Cabinet", "Coin door")
+PARTS = ("Coil", "Switch A", "Switch B", "Switch C", "Switch D")
+MAX_NAME = 100
+
+# The last word of a name usually says what it is.
+TYPE_WORDS = {
+    "re": "Relay", "relay": "Relay",
+    "coil": "Coil", "solenoid": "Coil",
+    "sw": "Switch", "switch": "Switch",
+    "lamp": "Lamp", "light": "Lamp", "lite": "Lamp", "lites": "Lamp",
+    "motor": "Motor", "fuse": "Fuse", "transformer": "Transformer",
+}
+
+
+def plain(text):
+    """Without case, spaces or full stops, so "gate re" finds GATE RE. and G.ATERE."""
+    return re.sub(r"[\s.]", "", text).casefold()
+
+
+def by_name(entry):
+    """Sorts No. 2 before No. 10."""
+    pieces = re.split(r"(\d+)", entry["name"].casefold())
+    return [(piece.isdigit(), int(piece) if piece.isdigit() else piece) for piece in pieces if piece]
+
+
+def _last_word(name):
+    words = [word for word in re.findall(r"[a-z]+", name.casefold()) if len(word) > 1]
+    return words[-1] if words else ""
+
+
+def guess_type(name):
+    return TYPE_WORDS.get(_last_word(name), "")
+
+
+def sounds_like_unit(name):
+    return _last_word(name) == "unit"
+
+
+def suggest_name(label):
+    """A name for the component a label is about: GATE RE. -> Gate Relay."""
+    size = len(label.text.split())
+    spelled_out = [term for term in label.also if len(term.split()) == size]
+    name = max([label.text, *spelled_out], key=len).strip(" .,-")
+    words = [w.capitalize() if w.isalpha() and w.isupper() else w for w in name.split()]
+    if len(words) > 1:
+        words[-1] = {"re": "Relay", "sw": "Switch"}.get(plain(words[-1]), words[-1])
+    return " ".join(words)
+
+
+class Catalog:
+    """The components and units of one PDF, each as its record, by id.
+
+    Never altered: a change makes a new one, so undo can simply put the old one back.
+    """
+
+    def __init__(self, components=(), units=()):
+        self.components = {entry["id"]: entry for entry in components}
+        self.units = {entry["id"]: entry for entry in units}
+        self.entries = {**self.components, **self.units}
+        for entry in self.entries.values():
+            entry["name"]  # raise now if one is missing
+
+    def records(self):
+        """As they are stored in the PDF. Left out when there are none."""
+        lists = {"components": list(self.components.values()), "units": list(self.units.values())}
+        return {key: entries for key, entries in lists.items() if entries}
+
+    def find(self, name):
+        """The id of the component or unit with this name, or None."""
+        wanted = plain(name)
+        return next((id for id, e in self.entries.items() if plain(e["name"]) == wanted), None)
+
+    def location(self, entry):
+        """Where it is in the machine: its own place, or else its unit's."""
+        unit = self.units.get(entry.get("unit"), {})
+        return entry.get("location") or unit.get("location", "")
+
+    def put(self, entry):
+        """With `entry` added, or in place of the one with its id."""
+        if entry["id"].startswith("u"):
+            return Catalog(self.components.values(), {**self.units, entry["id"]: entry}.values())
+        return Catalog({**self.components, entry["id"]: entry}.values(), self.units.values())
+
+    def drop(self, id):
+        components = [
+            {key: value for key, value in e.items() if not (key == "unit" and value == id)}
+            for e in self.components.values()
+            if e["id"] != id
+        ]
+        return Catalog(components, [e for e in self.units.values() if e["id"] != id])
+
+    def add(self, name, is_unit=False, **fields):
+        """(catalog with a new component or unit, its id)."""
+        kind = "u" if is_unit else "c"
+        used = [int(id[1:]) for id in self.entries if id[0] == kind and id[1:].isdigit()]
+        entry = tidy({"id": f"{kind}{max(used, default=0) + 1}", "name": name, **fields})
+        return self.put(entry), entry["id"]
+
+
+def tidy(entry):
+    """Without empty fields."""
+    return {key: value for key, value in entry.items() if value}
