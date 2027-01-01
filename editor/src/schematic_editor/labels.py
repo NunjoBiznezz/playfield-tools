@@ -109,6 +109,11 @@ class LabelFile:
         ) as error:
             raise ValueError(f"The label data could not be read ({error!r}).") from error
 
+    @property
+    def dpi(self):
+        """Pixels per inch of the page images, which is what a label's record is in."""
+        return self._dpi
+
     def terms(self, label):
         """Everything a label can be found by."""
         extra = component_terms(label.word, self.catalog.entries)

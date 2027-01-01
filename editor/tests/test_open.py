@@ -1,9 +1,12 @@
 import os
 
 import pytest
-from PySide6.QtCore import QMarginsF, QSizeF, Qt
-from PySide6.QtGui import QPageSize, QPainter, QPdfWriter
+from PySide6.QtCore import QMarginsF, QRect, QSize, QSizeF, Qt
+from PySide6.QtGui import QColor, QImage, QPageSize, QPainter, QPdfWriter
+from PySide6.QtPdf import QPdfDocument
 from PySide6.QtTest import QTest
+
+from schematic_editor.pdf_view import render_part
 
 
 def colour_at(view, page, x, y):
@@ -138,3 +141,32 @@ def test_keyboard_zoom(window, pdf):
     before = window.view.zoom
     QTest.keyClick(window, Qt.Key.Key_Equal, Qt.KeyboardModifier.ControlModifier)
     assert window.view.zoom > before
+
+
+@pytest.mark.parametrize("width, height", [(1700, 1100), (860, 600), (120, 60)])
+def test_part_of_a_page_is_drawn_exactly_where_it_belongs(app, tmp_path, width, height):
+    """A scan 1,000 x 6,000 pixels with a black square far down it."""
+    image = QImage(1000, 6000, QImage.Format.Format_RGB32)
+    image.fill(QColor("white"))
+    painter = QPainter(image)
+    painter.fillRect(900, 5900, 50, 50, QColor("black"))
+    painter.end()
+    path = str(tmp_path / "scan.pdf")
+    writer = QPdfWriter(path)
+    writer.setResolution(100)
+    writer.setPageSize(QPageSize(QSizeF(10, 60), QPageSize.Unit.Inch))
+    writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+    painter = QPainter(writer)
+    painter.drawImage(0, 0, image)
+    painter.end()
+    document = QPdfDocument()
+    document.load(path)
+    # At three times the size, its corner is at 2700, 17700.
+    clip = QRect(2700 - width // 2, 17700 - height // 2, width, height)
+    part = render_part(document, 0, QSize(3000, 18000), clip)
+
+    def dark(x, y):
+        return part.pixelColor(width // 2 + x, height // 2 + y).lightness() < 128
+
+    assert dark(4, 4)
+    assert not dark(-4, 4) and not dark(4, -4)

@@ -38,7 +38,7 @@ from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
 from .pdf_view import PdfView
 
 MAX_RECENT = 10
-LAYOUT_VERSION = 1  # raise when docks or toolbars change
+LAYOUT_VERSION = 2  # raise when docks or toolbars change
 
 LOAD_ERRORS = {
     QPdfDocument.Error.InvalidFileFormat: "This is not a PDF, or it is damaged.",
@@ -101,9 +101,12 @@ class MainWindow(QMainWindow):
         row.addWidget(self.notice_text)
         self.notice_button = QPushButton("Make Searchable...")
         self.notice_button.clicked.connect(lambda: self.make_searchable())
+        self.tables_button = QPushButton("Read Printed Tables...")
+        self.tables_button.clicked.connect(lambda: self._read_tables())
         self.glossary_button = QPushButton("Add Williams List")
         self.glossary_button.clicked.connect(lambda: self._add_williams())
         row.addWidget(self.notice_button)
+        row.addWidget(self.tables_button)
         row.addWidget(self.glossary_button)
         row.addStretch()
         hide = QPushButton("Not Now", flat=True)
@@ -130,13 +133,13 @@ class MainWindow(QMainWindow):
         for name, widget, side in (
             ("Pages", self.pages_panel, area.LeftDockWidgetArea),
             ("Components", self.components, area.LeftDockWidgetArea),
+            ("Glossary", self.glossary, area.LeftDockWidgetArea),
             (
                 "Sections",
                 Placeholder("Named areas of the schematic, such as WIRE COLOR CODE."),
                 area.LeftDockWidgetArea,
             ),
             ("Properties", self.properties, area.RightDockWidgetArea),
-            ("Glossary", self.glossary, area.RightDockWidgetArea),
             ("Output", self.output, area.BottomDockWidgetArea),
             (
                 "Word List",
@@ -150,8 +153,7 @@ class MainWindow(QMainWindow):
             self.addDockWidget(side, dock)
             self.docks[name] = dock
         for first, *others in (
-            ("Pages", "Components", "Sections"),
-            ("Properties", "Glossary"),
+            ("Pages", "Components", "Glossary", "Sections"),
             ("Output", "Word List"),
         ):
             for other in others:
@@ -160,7 +162,7 @@ class MainWindow(QMainWindow):
         self.setCorner(Qt.Corner.BottomLeftCorner, area.LeftDockWidgetArea)
         self.setCorner(Qt.Corner.BottomRightCorner, area.RightDockWidgetArea)
         self.resizeDocks(
-            [self.docks["Pages"], self.docks["Properties"]], [230, 250], Qt.Orientation.Horizontal
+            [self.docks["Pages"], self.docks["Properties"]], [290, 250], Qt.Orientation.Horizontal
         )
         self.resizeDocks([self.docks["Output"]], [120], Qt.Orientation.Vertical)
 
@@ -262,6 +264,7 @@ class MainWindow(QMainWindow):
             schematic, "New &Component...", self._new_component, "K", needs_labels=True
         )
         add(schematic, "S&uggest Components")
+        add(schematic, "&Read Printed Tables...", self._read_tables, needs_labels=True)
         add(schematic, "Add Williams &Abbreviations and Colors", self._add_williams, needs_labels=True)
         schematic.addSeparator()
         add(schematic, "Check &Wiring")
@@ -464,6 +467,7 @@ class MainWindow(QMainWindow):
             "G-Y as GREEN-YELLOW."
         )
         self.notice_button.setVisible(unread)
+        self.tables_button.setVisible(plain)
         self.glossary_button.setVisible(plain)
         self.notice.setVisible((unread or plain) and not view.notice_hidden)
         for widget in (self.ocr_label, self.ocr_bar, self.ocr_cancel):
@@ -721,6 +725,10 @@ class MainWindow(QMainWindow):
     def _add_williams(self):
         self._commit()
         self.glossary.add_williams()
+
+    def _read_tables(self):
+        self._commit()
+        self.glossary.read_tables()
 
     def _copy_glossary(self, path):
         self._commit()
