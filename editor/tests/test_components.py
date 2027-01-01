@@ -13,7 +13,7 @@ from schematic_editor.catalog import Catalog, by_name, guess_type, sounds_like_u
 from schematic_editor.component_panel import KEY, NewComponentDialog
 from schematic_editor.labels import DATA_NAME, LabelFile
 from schematic_ocr import editor as browser_editor
-from schematic_ocr.pdfdata import read_pdf
+from schematic_ocr.pdfdata import DATA_VERSION, read_pdf
 
 
 def catalog(window):
@@ -345,7 +345,7 @@ def test_browser_editor_refuses_components(linked, labelled):
 
 
 def test_newer_file_is_refused_plainly(window, labelled, tmp_path):
-    data = {**read_pdf(labelled)[0], "version": 3}
+    data = {**read_pdf(labelled)[0], "version": DATA_VERSION + 1}
     path = str(tmp_path / "newer.pdf")
     with pikepdf.open(labelled) as document:
         document.attachments[DATA_NAME] = pikepdf.AttachedFileSpec(

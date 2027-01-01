@@ -26,6 +26,7 @@ from . import components
 from .catalog import (
     LOCATIONS,
     MAX_NAME,
+    SYMBOLS,
     TYPES,
     by_name,
     guess_type,
@@ -349,7 +350,10 @@ class ComponentsPanel(QWidget):
                                     item.rect.top()))
         for item in here:
             part = item.label.word.get("part")
-            text = f"{part}: {item.label.text}" if part else item.label.text
+            what = item.label.text
+            if item.label.symbol:
+                what = f"{SYMBOLS.get(item.label.symbol, 'Symbol').lower()} symbol"
+            text = f"{part}: {what}" if part else what
             self._row(row, text, f"place {len(self._places)}", False)
             self._places.append(item)
         return row

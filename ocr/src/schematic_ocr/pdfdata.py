@@ -16,6 +16,9 @@ A word:  {"text": "FUSE", "conf": 97, "r": 0, "box": [x0, y0, x1, y1],
     h     - (optional) letter height, for a phrase joined from words on more than one line
     component - (optional) id of the component or unit the label belongs to
     part  - (optional) which part of it this is, such as "Coil" or "Switch A"
+    symbol - (optional) this is not lettering but a drawn symbol, and what it shows: "coil",
+            "switch-open" (normally open), "switch-closed", "lamp" and so on. Its text is "".
+            Since data version 3, which is only used for a PDF that has any.
 
 Since data version 2 there can also be, beside the pages:
     components: [{"id": "c1", "name": "Gate Relay", "type": "Relay", "unit": "u1",
@@ -40,7 +43,7 @@ from reportlab.pdfgen import canvas as canvaslib
 from .glossary import Glossary
 
 DATA_NAME = "schematic-ocr.json"
-DATA_VERSION = 2  # 1 had no "version", components or units
+DATA_VERSION = 3  # 1 had no "version", components or units; 2 had no symbols
 
 # For a word read after turning the page r degrees counter-clockwise: the angle to draw its
 # invisible text at on the real page, and which corner of its box is the start of its baseline.
@@ -125,7 +128,8 @@ def write_pdf(out_path, pages, dpi, meta):
         c.showPage()
     c.save()
 
-    data = dict(meta, version=DATA_VERSION, dpi=dpi,
+    symbols = any(word.get("symbol") for p in pages for word in p["words"])
+    data = dict(meta, version=3 if symbols else 2, dpi=dpi,
                 pages=[{"width": p["width"], "height": p["height"], "words": p["words"]}
                        for p in pages])
     try:

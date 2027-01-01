@@ -5,13 +5,16 @@ describes the format), so both editors build the PDF in exactly the same way.
 """
 
 import hashlib
+import io
 import math
 import os
 import tempfile
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
 import pikepdf
+from PIL import Image
 from schematic_ocr.glossary import Glossary
 from schematic_ocr.pdfdata import DATA_NAME, component_terms, frame_size, read_pdf, write_pdf
 
@@ -41,6 +44,11 @@ class Label:
         return self.word["text"]
 
     @property
+    def symbol(self):
+        """What a drawn symbol shows, one of catalog.SYMBOLS; "" for lettering."""
+        return self.word.get("symbol", "")
+
+    @property
     def box(self):
         """x0, y0, x1, y1 in points from the page's top left."""
         x0, y0, x1, y1 = (value * self._scale for value in self.word["box"])
@@ -65,7 +73,9 @@ class Label:
 
     @property
     def state(self):
-        """Same four states as the browser editor."""
+        """How sure the reading is, or that it is a symbol."""
+        if self.symbol:
+            return "symbol"
         if self.checked:
             return "checked"
         if self.confidence >= 85:
@@ -131,6 +141,17 @@ class LabelFile:
             {"text": text, "conf": 100, "r": rotation, "box": [x0, y0, x1, y1],
              "src": "user", "ok": True}
         )
+
+    def new_symbol(self, page, box, kind, turned=False):
+        """A symbol in `box`, in points on page number `page`. Doesn't add it."""
+        return self._label(
+            {"text": "", "symbol": kind, "conf": 100, "r": 90 if turned else 0,
+             "box": self._pixels(page, box), "src": "user", "ok": True}
+        )
+
+    def page_image(self, page):
+        """The scan of a page in grey, as an array."""
+        return np.asarray(Image.open(io.BytesIO(self._jpegs[page])).convert("L"))
 
     def reboxed(self, label, page, box, redrawn=False):
         """The record for `label` with a new box, in points on page number `page`."""

@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QSettings, QSize, Qt
+from PySide6.QtCore import QBuffer, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QUndoGroup
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, components
-from .catalog import suggest_name
+from .catalog import SYMBOLS, suggest_name
 from .component_panel import ComponentsPanel, NewComponentDialog
 from .find import FindBar, matches
 from .glossary_panel import GlossaryPanel, add_entries
@@ -36,6 +36,7 @@ from .labels import LabelFile, SaveError
 from .ocr import OcrDialog, OcrJob, missing_tools
 from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
 from .pdf_view import PdfView
+from .symbol_search import Search, SymbolReview
 
 MAX_RECENT = 10
 LAYOUT_VERSION = 2  # raise when docks or toolbars change
@@ -75,6 +76,7 @@ class MainWindow(QMainWindow):
         column.addWidget(self.stack)
         self.setCentralWidget(middle)
         self.ocr_job = None
+        self.search = None  # for symbols, while one is running
 
         self.undo_group = QUndoGroup(self)
         self._view_actions = []  # enabled only while a PDF is open
@@ -121,6 +123,7 @@ class MainWindow(QMainWindow):
         self.output = OutputPanel()
         self.properties = PropertiesPanel()
         self.properties.join_wanted.connect(self._join)
+        self.properties.similar_wanted.connect(self._find_similar)
         self.properties.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
         self.glossary = GlossaryPanel()
         self.glossary.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
@@ -263,6 +266,9 @@ class MainWindow(QMainWindow):
         self.new_component_action = add(
             schematic, "New &Component...", self._new_component, "K", needs_labels=True
         )
+        self.similar_action = add(
+            schematic, "&Find Similar Symbols...", self._find_similar, "F", needs_labels=True
+        )
         add(schematic, "S&uggest Components")
         add(schematic, "&Read Printed Tables...", self._read_tables, needs_labels=True)
         add(schematic, "Add Williams &Abbreviations and Colors", self._add_williams, needs_labels=True)
@@ -281,7 +287,7 @@ class MainWindow(QMainWindow):
             ("Wire", "W"),
             ("Section", "E"),
         ):
-            built = name in ("Select", "Pan", "Label")
+            built = name in ("Select", "Pan", "Label", "Symbol")
             action = add(tools, name, self._tool_changed if built else None, keys)
             action.setCheckable(True)
             self.tool_group.addAction(action)
@@ -379,6 +385,7 @@ class MainWindow(QMainWindow):
         view.selection_changed.connect(self._show_selection)
         view.labels_changed.connect(self._labels_changed)
         view.menu_wanted.connect(self._label_menu)
+        view.symbol_drawn.connect(self._ask_symbol)
         view.undo_stack.cleanChanged.connect(lambda _clean: self._show_names())
         self.undo_group.addStack(view.undo_stack)
         view.zoom_changed.connect(self._show_zoom)
@@ -395,11 +402,14 @@ class MainWindow(QMainWindow):
             f"first is {size.width():.1f} x {size.height():.1f} in"
         )
         if view.label_file:
-            labels = [label for page in view.label_file.pages for label in page]
+            everything = [label for page in view.label_file.pages for label in page]
+            labels = [label for label in everything if not label.symbol]
+            symbols = len(everything) - len(labels)
             unchecked = sum(not label.checked for label in labels)
             doubtful = sum(label.state in ("unsure", "doubtful") for label in labels)
             detail = f", {doubtful} of them unsure or doubtful" if doubtful else ""
-            self.log(f"{len(labels)} labels, {unchecked} not checked yet{detail}")
+            drawn = f", and {symbols} symbols" if symbols else ""
+            self.log(f"{len(labels)} labels, {unchecked} not checked yet{detail}{drawn}")
         return True
 
     def _not_opened(self, path, reason):
@@ -633,9 +643,10 @@ class MainWindow(QMainWindow):
             action.setEnabled(view is not None)
         for action in self._label_actions:
             action.setEnabled(view is not None and view.label_file is not None)
-        self.tool_actions["Label"].setEnabled(view is not None and view.label_file is not None)
-        if self.tool_actions["Label"].isChecked() and not self.tool_actions["Label"].isEnabled():
-            self.tool_actions["Pan"].trigger()
+        for name in ("Label", "Symbol"):
+            self.tool_actions[name].setEnabled(view is not None and view.label_file is not None)
+            if self.tool_actions[name].isChecked() and not self.tool_actions[name].isEnabled():
+                self.tool_actions["Pan"].trigger()
         self._selection_actions()
         self._show_ocr_state()
         self.undo_group.setActiveStack(view.undo_stack if view else None)
@@ -687,6 +698,9 @@ class MainWindow(QMainWindow):
 
     def _selection_actions(self):
         chosen = len(self.view.selected_items()) if self.view else 0
+        drawn = self.view is not None and any(i.label.symbol for i in self.view.selected_items())
+        self.similar_action.setEnabled(drawn and self.search is None)
+        self.properties.similar_button.setEnabled(self.search is None)
         self.delete_action.setEnabled(chosen > 0)
         self.join_action.setEnabled(chosen > 1)
         self.turn_action.setEnabled(chosen > 0)
@@ -784,7 +798,79 @@ class MainWindow(QMainWindow):
         menu.addActions([self.turn_action, self.redraw_action])
         menu.addSeparator()
         menu.addAction(self.delete_action)
+        if self.similar_action.isEnabled():
+            menu.insertAction(self.check_action, self.similar_action)
         return menu
+
+    # --- symbols ---------------------------------------------------------
+
+    def _ask_symbol(self, position):
+        """A box was drawn with the Symbol tool: ask what is in it, right there."""
+        menu, view = self.symbol_menu(), self.view
+        # Dismissing the menu drops the box. Choosing comes after hiding, so wait for it.
+        menu.aboutToHide.connect(lambda: QTimer.singleShot(0, view, view.finish_symbol))
+        menu.popup(position)
+
+    def symbol_menu(self):
+        menu, view = QMenu(self), self.view
+        for kind, title in SYMBOLS.items():
+            action = menu.addAction(title)
+            action.triggered.connect(lambda _checked=False, kind=kind: view.finish_symbol(kind))
+        menu.aboutToHide.connect(menu.deleteLater)
+        return menu
+
+    def _find_similar(self):
+        self._commit()
+        view = self.view
+        chosen = [item for item in view.selected_items() if item.label.symbol]
+        if self.search is not None or not chosen:
+            return
+        if len({(item.label.symbol, item.parentItem().number) for item in chosen}) > 1:
+            self.statusBar().showMessage("Select symbols of one kind, on one page", 6000)
+            return
+        page = chosen[0].parentItem()
+        known = [
+            item.label.word["box"] for item in view.label_items
+            if item.label.symbol and item.parentItem() is page
+        ]
+        self.search = Search(
+            view, page.number, view.label_file.page_image(page.number),
+            [item.label.word["box"] for item in chosen], chosen[0].label.symbol, known, self,
+        )
+        self.search.finished.connect(self._searched)
+        self._selection_actions()
+        self.statusBar().showMessage("Looking for similar symbols...")
+        self.search.start()
+
+    def _searched(self):
+        search, self.search = self.search, None
+        self.statusBar().clearMessage()
+        self._selection_actions()
+        search.deleteLater()
+        if search.problem:
+            self.log(f"Find Similar failed: {search.problem}")
+            self.show_error("Could not look for symbols", search.problem)
+            return
+        if search.view not in (self.tabs.widget(i) for i in range(self.tabs.count())):
+            return  # closed meanwhile
+        if not search.found:
+            self.statusBar().showMessage("No others like it were found", 8000)
+            return
+        self.tabs.setCurrentWidget(search.view)
+        chosen = self.ask_symbols(search.image, search.found)
+        if chosen:
+            file = search.view.label_file
+            scale = 72 / file.dpi
+            symbols = [
+                file.new_symbol(search.page, [v * scale for v in box], kind, turned)
+                for box, kind, turned in chosen
+            ]
+            search.view.add_symbols(symbols, [search.page] * len(symbols))
+            self.statusBar().showMessage(f"Added {len(symbols)} symbols", 8000)
+
+    def ask_symbols(self, image, found):
+        dialog = SymbolReview(image, found, self)
+        return dialog.chosen() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
     # --- finding ---------------------------------------------------------
 
@@ -887,7 +973,7 @@ class MainWindow(QMainWindow):
 
     def _tool_changed(self):
         tool = self.tool_group.checkedAction().text()
-        if tool == "Label" and not self.show_labels.isChecked():
+        if tool in ("Label", "Symbol") and not self.show_labels.isChecked():
             self.show_labels.trigger()
         for index in range(self.tabs.count()):
             self.tabs.widget(index).set_tool(tool)
@@ -931,6 +1017,10 @@ class MainWindow(QMainWindow):
                 job = self.ocr_job
                 job.cancel()
                 job.wait()
+        if self.search is not None:
+            self.search.finished.disconnect()
+            self.search.wait()
+            self.search = None
         for index in range(self.tabs.count()):
             # An undo stack signals once more as it is destroyed, after the tabs are gone.
             self.tabs.widget(index).undo_stack.blockSignals(True)

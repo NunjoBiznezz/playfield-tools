@@ -214,7 +214,7 @@ class GlossaryPanel(QWidget):
             words = [
                 item.label.word
                 for item in (chosen if len(chosen) > 1 else view.label_items)
-                if item.parentItem() is page
+                if item.parentItem() is page and not item.label.symbol
             ]
             rows = read_selected(words) if len(chosen) > 1 else find_tables(words)
             found += [(page.number, row) for row in rows]

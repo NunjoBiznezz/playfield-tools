@@ -18,12 +18,14 @@ from PySide6.QtWidgets import (
     QLineEdit,
 )
 
+from .catalog import SYMBOLS
 from .labels import MAX_TEXT
 
 PAGE_GAP = 18  # points between pages
 BASE_PIXELS = 2000  # long edge of the whole-page image
 MIN_ZOOM, MAX_ZOOM = 0.02, 32.0
 SETTLE_MS = 80
+DRAWING = ("Label", "Symbol")  # tools that draw a box
 GRAB = 6  # pixels either side of a box's edge that take hold of it
 SMALLEST_BOX = 1.5  # points; anything less is a slip of the mouse
 READING_ZOOM = 1.3  # used when jumping to a label from a zoomed-out view
@@ -34,6 +36,7 @@ LABEL_COLOURS = {
     "unsure": QColor("#c98a06"),
     "doubtful": QColor("#cc3b2f"),
     "checked": QColor("#2457c5"),
+    "symbol": QColor("#8a4fd0"),
 }
 SELECTED_COLOUR = QColor("#c2188f")
 FOUND_COLOUR = QColor(255, 214, 0, 115)
@@ -124,7 +127,8 @@ class LabelItem(QGraphicsItem):
 
     def refresh(self):
         """Call after the label changes."""
-        self.setToolTip("\n".join([self.label.text, *self.label.also]))
+        name = SYMBOLS.get(self.label.symbol, self.label.symbol) or self.label.text
+        self.setToolTip("\n".join([name, *self.label.also]))
         x0, y0, x1, y1 = self.label.box
         self.set_rect(QRectF(x0, y0, x1 - x0, y1 - y0))
 
@@ -200,8 +204,9 @@ class ChangeLabels(QUndoCommand):
 class ReplaceLabels(QUndoCommand):
     """Take some labels off the page and put others on: add, delete and join."""
 
-    def __init__(self, view, text, old=(), new=(), at=None):
+    def __init__(self, view, text, old=(), new=(), at=None, select=True):
         super().__init__(text)
+        self.select = select  # the new ones, once added
         self.view = view
         self.old, self.new = list(old), list(new)
         self.before = list(view.label_items)
@@ -211,7 +216,8 @@ class ReplaceLabels(QUndoCommand):
 
     def redo(self):
         self.view.put_items(self.after)
-        self.view.select_items(self.new)
+        if self.select:
+            self.view.select_items(self.new)
 
     def undo(self):
         self.view.put_items(self.before)
@@ -224,6 +230,7 @@ class PdfView(QGraphicsView):
     cursor_moved = Signal(int, QPointF)  # page number, position in points
     selection_changed = Signal()
     labels_changed = Signal()
+    symbol_drawn = Signal(QPoint)  # a box for one, and where on the screen; see finish_symbol
     menu_wanted = Signal(QPoint)  # right-click on a label, in screen coordinates
 
     def __init__(self, document: QPdfDocument, path, parent=None):
@@ -343,14 +350,14 @@ class PdfView(QGraphicsView):
             self.page_changed.emit(number)
 
     def set_tool(self, name):
-        """Pan, Select or Label."""
+        """Pan, Select, Label or Symbol."""
         self.finish_typing()
         self._end_draft()
         self._stop_redraw()
         self._tool = name
         mode = QGraphicsView.DragMode
-        modes = {"Pan": mode.ScrollHandDrag, "Select": mode.RubberBandDrag, "Label": mode.NoDrag}
-        self.setDragMode(modes[name])
+        modes = {"Pan": mode.ScrollHandDrag, "Select": mode.RubberBandDrag}
+        self.setDragMode(modes.get(name, mode.NoDrag))
         self.setRubberBandSelectionMode(Qt.ItemSelectionMode.ContainsItemShape)
         # In the other tools, a drag that starts on a label must not act on the label.
         self.setInteractive(name == "Select")
@@ -395,6 +402,8 @@ class PdfView(QGraphicsView):
         items = self.selected_items()
         if len(items) < 2:
             return "Select two or more labels to join"
+        if any(item.label.symbol for item in items):
+            return "Symbols can't be joined, only labels"
         if len({item.parentItem().number for item in items}) > 1:
             return "Labels on different pages can't be joined"
         if len(" ".join(item.label.text for item in items)) > MAX_TEXT:
@@ -500,6 +509,8 @@ class PdfView(QGraphicsView):
         following = {0: 270, 270: 90, 90: 180, 180: 0}  # as in the browser editor
         changes = []
         for item in self.selected_items():
+            if item.label.symbol:
+                continue
             new = following[item.label.rotation] if rotation is None else rotation
             if new != item.label.rotation:
                 changes.append((item, item.label.turned(new)))
@@ -520,7 +531,7 @@ class PdfView(QGraphicsView):
         "move" for the inside, or None. Moving needs the Select tool, so that a drag
         in the Pan tool always pans unless it starts on an edge."""
         item = self._only_selected()
-        if item is None or self._tool == "Label" or self._redrawing is not None:
+        if item is None or self._tool in DRAWING or self._redrawing is not None:
             return None
         box = self._on_screen(item)
         x, y = position.x(), position.y()
@@ -594,7 +605,7 @@ class PdfView(QGraphicsView):
 
     def _show_cursor(self, side=None):
         shapes = Qt.CursorShape
-        if self._redrawing is not None or self._tool == "Label":
+        if self._redrawing is not None or self._tool in DRAWING:
             shape = shapes.CrossCursor
         elif side == "move":
             shape = shapes.SizeAllCursor
@@ -614,7 +625,7 @@ class PdfView(QGraphicsView):
     def drawForeground(self, painter, rect):
         """Handles on the selected box."""
         item = self._only_selected()
-        if item is None or self._tool == "Label" or self._redrawing is not None:
+        if item is None or self._tool in DRAWING or self._redrawing is not None:
             return
         box = self._on_screen(item)
         painter.save()
@@ -665,6 +676,10 @@ class PdfView(QGraphicsView):
         if min(box.width(), box.height()) < SMALLEST_BOX:
             self._end_draft()
             return
+        if self._tool == "Symbol":
+            corner = self.mapFromScene(self._draft.sceneBoundingRect().bottomLeft())
+            self.symbol_drawn.emit(self.viewport().mapToGlobal(corner))
+            return
         self._entry = QLineEdit(self.viewport())
         self._entry.setMaxLength(MAX_TEXT)
         self._entry.setPlaceholderText("Type the text, then Enter")
@@ -673,6 +688,30 @@ class PdfView(QGraphicsView):
         self._place_entry()
         self._entry.show()
         self._entry.setFocus()
+
+    def finish_symbol(self, kind=None):
+        """Make the box just drawn a symbol of this kind, or with none, drop it."""
+        if self._draft is None:
+            return
+        page, box = self._draft.parentItem().number, self._draft.rect().getCoords()
+        self._end_draft()
+        if kind:
+            self.add_symbols([self.label_file.new_symbol(page, box, kind)], [page], select=True)
+
+    def add_symbols(self, labels, pages, select=False):
+        """Add symbols in one undo step, each on the page with the number beside it."""
+        items = [LabelItem(label, self.pages[page]) for label, page in zip(labels, pages)]
+        text = "Add Symbol" if len(items) == 1 else "Add Symbols"
+        self.undo_stack.push(ReplaceLabels(self, text, new=items, select=select))
+
+    def set_symbol(self, items, kind):
+        """Change what symbols show."""
+        changes = [
+            (item, {**item.label.word, "symbol": kind})
+            for item in items if item.label.symbol and item.label.symbol != kind
+        ]
+        if changes:
+            self.undo_stack.push(ChangeLabels(self, "Change Symbol", changes))
 
     def _place_entry(self):
         box = self.mapFromScene(self._draft.sceneBoundingRect()).boundingRect()
@@ -779,7 +818,7 @@ class PdfView(QGraphicsView):
                 return
             if self._tool != "Select":
                 self._press = position
-                if self._tool == "Label":
+                if self._tool in DRAWING:
                     self._start_draft(position)
             elif shift and isinstance(self.itemAt(position), LabelItem):
                 self._click(position, event.modifiers())
