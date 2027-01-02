@@ -78,6 +78,10 @@ Tests: `pytest`
 - Schematic > Correct Misreadings finds likely OCR mistakes in all labels that aren't
   checked yet, such as PESET for RESET, and shows each with its picture to approve. Edit >
   Replace does the same for one text of your own. Either is one undo step
+- The saved PDF is made to be used in any viewer, such as Preview: bookmarks for the
+  components, links from each switch to its coil and from each coil to an index with
+  pictures at the end, and thin outlines with the letters of switches on the sheet. File >
+  In the Saved PDF turns them off. The editor itself doesn't show them
 - Next Label to Check (N) also stops at what looks like a wire color but isn't in the
   color table, such as P-O for R-O, even if it is marked checked. Mark Checked says it is
   right as it is
@@ -121,6 +125,7 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `grid.py` | The grid printed round the edge (no Qt in it) |
 | `misreadings.py` | Spotting words that OCR got wrong (no Qt in it) |
 | `replace.py` | Replace, and the list to approve changes in |
+| `navigation.py` | Bookmarks, links, index and outlines for other viewers (no Qt) |
 | `coil_tables.py` | Reading the coil location tables and checking them (no Qt in it) |
 | `coil_panel.py` | The Coils panel |
 | `suggest.py` | Working out what each symbol belongs to (no Qt in it) |

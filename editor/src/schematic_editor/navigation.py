@@ -15,6 +15,7 @@ from PIL import Image
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
+from schematic_ocr.pdfdata import NAVIGATION, count_bookmarks
 
 from .catalog import SYMBOLS, by_name
 from .grid import Grid
@@ -240,28 +241,31 @@ def _tags(page, listed, number):
     return buffer.getvalue()
 
 
-def add_navigation(pdf, file, zoom=None, tags=True):
-    """Add bookmarks, links and an index to an open pikepdf `pdf` of the labels in `file`.
-    `zoom` is how large a jump shows the sheet, if the viewer goes by that; None leaves it."""
+def add_navigation(pdf, file, outlines=True):
+    """Add bookmarks, links and an index to an open pikepdf `pdf` of the labels in `file`, and
+    `outlines` on the sheet. strip_navigation takes them out again."""
     listed = listing(file)
+    pdf.Root[NAVIGATION] = Dictionary(Outlines=bool(outlines), Bookmarks=0)
     if not listed:
         return
     sheets = len(pdf.pages)
     index, index_links, entries = _index_pages(listed, file)
-    for number in range(sheets if tags else 0):
+    for number in range(sheets if outlines else 0):
         page = pdf.pages[number]
+        own = page.Contents
+        page.obj[NAVIGATION] = Array(own) if isinstance(own, Array) else Array([own])
         with pikepdf.open(io.BytesIO(_tags(page, listed, number))) as made:
             page.add_overlay(made.pages[0])
     with pikepdf.open(io.BytesIO(index)) as made:
         pdf.pages.extend(made.pages)
 
-    def point(number, x, y, zoom=None):
+    def point(number, x, y):
         page = pdf.pages[number]
         left, _bottom, _right, top = (float(v) for v in page.mediabox)
-        return Array([page.obj, Name.XYZ, left + max(x, 0), top - max(y, 0), zoom or 0])
+        return Array([page.obj, Name.XYZ, left + max(x, 0), top - max(y, 0), 0])  # 0 leaves the zoom
 
     def to(place):
-        return point(place.page, place.box[0] - LEAD[0], place.box[1] - LEAD[1], zoom)
+        return point(place.page, place.box[0] - LEAD[0], place.box[1] - LEAD[1])
 
     def to_entry(one):
         page, top = entries[id(one)]
@@ -273,6 +277,7 @@ def add_navigation(pdf, file, zoom=None, tags=True):
         annotation = pdf.make_indirect(Dictionary(
             Type=Name.Annot, Subtype=Name.Link, Border=[0, 0, 0], F=4, Contents=hint, Dest=target,
             Rect=[left + box[0], top - box[3], left + box[2], top - box[1]]))
+        annotation[NAVIGATION] = True
         if Name.Annots not in page:
             page.Annots = Array()
         page.Annots.append(annotation)
@@ -304,4 +309,5 @@ def add_navigation(pdf, file, zoom=None, tags=True):
                 group.children.append(item)
             outline.root.append(group)
         outline.root.append(OutlineItem("Index of components", point(sheets, 0, 0)))
+        pdf.Root[NAVIGATION].Bookmarks = count_bookmarks(outline.root)
     pdf.Root.PageMode = Name.UseOutlines

@@ -16,9 +16,18 @@ import numpy as np
 import pikepdf
 from PIL import Image
 from schematic_ocr.glossary import Glossary
-from schematic_ocr.pdfdata import DATA_NAME, component_terms, frame_size, read_pdf, write_pdf
+from schematic_ocr.pdfdata import (
+    DATA_NAME,
+    NAVIGATION,
+    component_terms,
+    frame_size,
+    read_pdf,
+    strip_navigation,
+    write_pdf,
+)
 
 from .catalog import Catalog
+from .navigation import add_navigation
 
 MAX_TEXT = 200  # the browser editor trims to these when it saves
 MAX_ALSO = 10
@@ -153,6 +162,7 @@ class LabelFile:
         try:
             self._digest = _digest(self.path)
             data, self._jpegs = read_pdf(self.path)
+            self.extras = _extras(self.path)
             self._dpi = data["dpi"]
             self._sizes = [(page["width"], page["height"]) for page in data["pages"]]
             self.pages = [[self._label(word) for word in page["words"]] for page in data["pages"]]
@@ -269,6 +279,9 @@ class LabelFile:
         """Things other programs added to the PDF, which rebuilding it would lose."""
         found = []
         with pikepdf.open(self.path) as pdf:
+            strip_navigation(pdf, len(self.pages))
+            if len(pdf.pages) > len(self.pages):
+                found.append("more pages")
             if any(len(page.get("/Annots", [])) for page in pdf.pages):
                 found.append("notes, highlights or links")
             if len(pdf.open_outline().root):
@@ -277,8 +290,10 @@ class LabelFile:
                 found.append("other attached files")
         return found
 
-    def save(self, path=None):
-        """Rebuild the PDF with the current labels.
+    def save(self, path=None, extras=(False, False)):
+        """Rebuild the PDF with the current labels. `extras` is whether to add the bookmarks,
+        links and index of navigation.py, and whether to add outlines on the sheet too. Returns
+        what went wrong with those, or "": the labels matter more, and are saved all the same.
 
         The new file is built and read back beside the old one before it takes
         its place, so a failed save leaves the old one alone.
@@ -306,6 +321,7 @@ class LabelFile:
                 if self.glossary:
                     records["glossary"] = self.glossary.records()
                 write_pdf(draft, pages, self._dpi, {**self._meta, **records})
+                problem = self._navigate(draft, extras) if extras[0] else ""
                 data, jpegs = read_pdf(draft)
                 extras = ("components", "units", "glossary")
                 same_words = [p["words"] for p in data["pages"]] == [p["words"] for p in pages]
@@ -321,6 +337,40 @@ class LabelFile:
         except Exception as error:  # whatever went wrong, it wasn't saved: say so
             raise SaveError(f"The file could not be written ({error}).") from error
         self.path, self._digest = target, digest
+        self.extras = (False, False) if problem else (extras[0], extras[0] and extras[1])
+        return problem
+
+    def _navigate(self, draft, extras):
+        """Returns what went wrong, if anything. The draft is as it was then."""
+        try:
+            made = io.BytesIO()
+            with pikepdf.open(draft) as pdf:
+                add_navigation(pdf, self, outlines=extras[1])
+                pdf.save(made)
+            Path(draft).write_bytes(made.getvalue())
+        except Exception as error:
+            return f"{type(error).__name__}: {error}"
+        return ""
+
+
+def _extras(path):
+    with pikepdf.open(path) as pdf:
+        made = pdf.Root.get(NAVIGATION)
+        return made is not None, made is not None and bool(made.get("/Outlines"))
+
+
+def to_show(content):
+    """A PDF file, as bytes, without what save added for other viewers."""
+    try:
+        with pikepdf.open(io.BytesIO(content)) as pdf:
+            if NAVIGATION not in pdf.Root:
+                return content
+            strip_navigation(pdf)
+            shown = io.BytesIO()
+            pdf.save(shown)
+            return shown.getvalue()
+    except (pikepdf.PdfError, KeyError, ValueError, TypeError):
+        return content  # whatever is wrong with it, opening it will tell
 
 
 def _middle(values):

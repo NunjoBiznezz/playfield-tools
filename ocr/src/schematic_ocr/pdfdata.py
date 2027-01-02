@@ -155,6 +155,45 @@ def write_pdf(out_path, pages, dpi, meta):
                 os.remove(t)
 
 
+# What the Schematic Editor adds to a saved PDF for finding one's way in any viewer: an index at
+# the end, bookmarks, links and outlines on the sheet. All of it is made anew on each save. This
+# key, on the document, says that it is there: {Bookmarks: how many, Outlines: true or false}.
+# On a page it holds the page's own contents, and on a link it says whose that is.
+NAVIGATION = "/SchematicEditor"
+
+
+def count_bookmarks(items):
+    return sum(1 + count_bookmarks(item.children) for item in items)
+
+
+def strip_navigation(pdf, sheets=None):
+    """Take what the Schematic Editor added for navigation out of an open pikepdf `pdf`, and
+    leave what anybody else did. `sheets` is how many pages were there before."""
+    made = pdf.Root.get(NAVIGATION)
+    if made is None:
+        return
+    if sheets is None:
+        sheets = len(json.loads(pdf.attachments[DATA_NAME].get_file().read_bytes())["pages"])
+    for number in range(sheets, len(pdf.pages)):
+        del pdf.pages[sheets]
+    for page in pdf.pages:
+        if NAVIGATION in page:
+            page.Contents = page.obj[NAVIGATION]
+            del page.obj[NAVIGATION]
+        others = [link for link in page.get("/Annots", []) if NAVIGATION not in link]
+        if others:
+            page.Annots = pikepdf.Array(others)
+        elif "/Annots" in page:
+            del page.obj["/Annots"]
+    with pdf.open_outline() as outline:
+        count = count_bookmarks(outline.root)
+    if count == int(made.get("/Bookmarks", -1)) and "/Outlines" in pdf.Root:
+        del pdf.Root["/Outlines"]
+    if "/PageMode" in pdf.Root:
+        del pdf.Root["/PageMode"]
+    del pdf.Root[NAVIGATION]
+
+
 def read_pdf(path):
     """The attached words data and each page's JPEG from a PDF made by schematic-ocr.
     Raises ValueError for a PDF without the data (not made by schematic-ocr 1.2 or later)."""
@@ -170,7 +209,8 @@ def read_pdf(path):
                 f"{os.path.basename(path)} was saved by a newer version of this program. "
                 "Update schematic-ocr to open it.")
         jpegs = []
-        for page in pdf.pages:
+        # There can be more pages: the editor's index, or what another program added.
+        for page in list(pdf.pages)[:len(data["pages"])]:
             imgs = list((page.get_images() if hasattr(page, "get_images") else page.images).values())
             filt = imgs[0].get("/Filter") if imgs else None
             filters = list(filt) if isinstance(filt, pikepdf.Array) else [filt]
@@ -182,6 +222,6 @@ def read_pdf(path):
             elif filters[:-1]:
                 raise ValueError("Unexpected page image encoding in this PDF.")
             jpegs.append(raw)
-    if len(jpegs) != len(data["pages"]):
+    if not jpegs or len(jpegs) != len(data["pages"]):
         raise ValueError("The page count doesn't match the attached words data.")
     return data, jpegs
