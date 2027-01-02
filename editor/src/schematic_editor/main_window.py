@@ -33,7 +33,7 @@ from .coil_panel import CoilPanel
 from .component_panel import ComponentsPanel, NewComponentDialog
 from .find import FindBar, matches
 from .glossary_panel import GlossaryPanel, add_entries
-from .labels import LabelFile, SaveError
+from .labels import LabelFile, SaveError, to_show
 from .misreadings import find_misreadings
 from .ocr import OcrDialog, OcrJob, missing_tools
 from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
@@ -212,6 +212,20 @@ class MainWindow(QMainWindow):
         add(export, "Modern Schematic (SVG)...")
         file.addSeparator()
         add(file, "&Close", self.close_tab, std.Close, needs_view=True)
+        file.addSeparator()
+        extras = file.addMenu("In the Saved PDF")
+        self.extras_actions = []
+        for name, text in (
+            ("navigation", "&Bookmarks, Links and Index of Components"),
+            ("outlines", "&Outlines and Switch Letters on the Sheet"),
+        ):
+            action = QAction(text, self, checkable=True)
+            action.setChecked(self.settings.value(f"saved pdf/{name}", True, type=bool))
+            action.toggled.connect(lambda on, name=name: self._extras_chosen(name, on))
+            extras.addAction(action)
+            self.extras_actions.append(action)
+        self.extras_actions[1].setEnabled(self.extras_actions[0].isChecked())
+        file.addSeparator()
         # Quit has no standard key on Windows.
         quit_action = add(file, "&Quit", self.close, "Ctrl+Q")
         quit_action.setMenuRole(QAction.MenuRole.QuitRole)
@@ -241,7 +255,6 @@ class MainWindow(QMainWindow):
         add(edit, "Find &Next", lambda: self._find(1), std.FindNext, needs_labels=True)
         add(edit, "&Replace...", lambda: self._open_find(True), "Ctrl+Alt+F", needs_labels=True)
         add(edit, "Find Pre&vious", lambda: self._find(-1), std.FindPrevious, needs_labels=True)
-        add(edit, "Find and &Replace...")
 
         view = bar.addMenu("&View")
         self.zoom_in = add(
@@ -374,7 +387,7 @@ class MainWindow(QMainWindow):
             return self._not_opened(path, f"The file could not be read ({problem.strerror}).")
         # Shown from memory, so the file itself is free to be replaced by a save.
         buffer = QBuffer(document)
-        buffer.setData(content)
+        buffer.setData(to_show(content))
         buffer.open(QBuffer.OpenModeFlag.ReadOnly)
         document.load(buffer)
         error = document.error()
@@ -567,9 +580,20 @@ class MainWindow(QMainWindow):
 
     # --- saving ----------------------------------------------------------
 
+    def _extras(self):
+        """What to add for other viewers when saving; see LabelFile.save."""
+        navigation, outlines = (action.isChecked() for action in self.extras_actions)
+        return navigation, navigation and outlines
+
+    def _extras_chosen(self, name, on):
+        self.settings.setValue(f"saved pdf/{name}", on)
+        self.extras_actions[1].setEnabled(self.extras_actions[0].isChecked())
+        self._show_names()
+        self.statusBar().showMessage("This is used from the next save on", 6000)
+
     def save(self):
         self._commit()
-        if self.view.undo_stack.isClean():
+        if self.view.undo_stack.isClean() and self.view.label_file.extras == self._extras():
             return True
         return self._save_to(self.view.path)
 
@@ -592,7 +616,9 @@ class MainWindow(QMainWindow):
                 additions = view.label_file.additions()
                 if additions and not self.ask_lose(name, additions):
                     return False
-            view.label_file.save(path)
+            problem = view.label_file.save(path, self._extras())
+            if problem:
+                self.log(f"Saved without bookmarks and index, which failed: {problem}")
         except SaveError as error:
             self.log(f"Could not save {path}: {error}")
             self.show_error(f"Could not save {name}", str(error))
