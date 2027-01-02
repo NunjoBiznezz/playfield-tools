@@ -136,7 +136,7 @@ class Label:
 
     def as_symbol(self, kind, mark=""):
         """For a drawing that OCR took for lettering."""
-        word = {**self.word, "text": "", "symbol": kind, "conf": 100, "r": 0, "ok": True}
+        word = {**self.word, "text": "", "symbol": kind, "conf": 100, "ok": True}
         for key in ("also", "h", "note"):
             word.pop(key, None)
         if mark:

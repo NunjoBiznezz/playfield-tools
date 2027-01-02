@@ -247,7 +247,7 @@ class PropertiesPanel(QWidget):
         form = self.layout()
         for box in (self.symbol, self.similar_button, self.suggest_button):
             form.setRowVisible(box, drawn)
-        for box in (self.text, self.also, self.direction, self.check_button):
+        for box in (self.text, self.also, self.check_button):
             form.setRowVisible(box, not drawn)
         grid = self._view.grid_mark(self._item) if label else ""
         marks_grid = bool(grid or (label and label.on_grid))
