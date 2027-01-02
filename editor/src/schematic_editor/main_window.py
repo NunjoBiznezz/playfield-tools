@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, components
-from .catalog import SYMBOLS, suggest_name
+from .catalog import SYMBOLS, split_location, suggest_name
 from .coil_panel import CoilPanel
 from .component_panel import ComponentsPanel, NewComponentDialog
 from .find import FindBar, matches
@@ -772,11 +772,8 @@ class MainWindow(QMainWindow):
     def _new_component(self):
         self._commit()
         items = self.view.selected_items()
-        name = ""
-        if items:
-            label = items[0].label
-            name = suggest_name(label, self.view.label_file.glossary.expand(label.text))
-        choices = self.ask_component(name, len(items))
+        name, location = self._name_for(items)
+        choices = self.ask_component(name, len(items), location)
         if choices is None:
             return
         known = self.view.label_file.catalog.find(choices["name"])
@@ -788,8 +785,23 @@ class MainWindow(QMainWindow):
         self.docks["Components"].raise_()
         self.components.choose(known)
 
-    def ask_component(self, name, labels):
-        dialog = NewComponentDialog(self.view.label_file.catalog, name, labels, self)
+    def _name_for(self, items):
+        """(name, location) for a component of these, from a label among them, or else from
+        the lettering beside a symbol."""
+        file = self.view.label_file
+        for item in items:
+            if item.label.text:
+                readings = file.glossary.expand(item.label.text)
+                return split_location(suggest_name(item.label, readings))
+        for item in items:
+            page = [i for i in self.view.label_items if i.parentItem() is item.parentItem()]
+            for found in suggest(page, file.catalog, file.glossary):
+                if found.item is item:
+                    return found.name, found.location
+        return "", ""
+
+    def ask_component(self, name, labels, location=""):
+        dialog = NewComponentDialog(self.view.label_file.catalog, name, labels, self, location)
         return dialog.choices() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
     def _go_to_square(self, page, column, row):
@@ -927,7 +939,7 @@ class MainWindow(QMainWindow):
             components.assign(view, groups)
             self.docks["Components"].show()
             self.docks["Components"].raise_()
-            named = sum(len(places) for _name, _type, places in groups)
+            named = sum(len(places) for _name, _type, places, _location in groups)
             self.statusBar().showMessage(
                 f"{named} symbols now belong to a component, {len(loose) - named} do not", 12000
             )

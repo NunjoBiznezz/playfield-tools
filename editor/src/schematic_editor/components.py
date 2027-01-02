@@ -69,14 +69,18 @@ def link(view, items, name):
 
 def assign(view, groups, text="Suggest Components"):
     """Have many symbols belong to components at once, making the ones that are missing.
-    `groups` is [(component name, type if it is new, [(item, part, label)])]."""
+    `groups` is [(component name, type if it is new, [(item, part, label)], and
+    perhaps its location in the machine if it is new)]."""
     catalog, changes = view.label_file.catalog, []
-    for name, type, places in groups:
+    for name, type, places, *location in groups:
         name = name.strip()[:MAX_NAME]
         id = catalog.find(name)
         if id is None:
             unit = sounds_like_unit(name)
-            catalog, id = catalog.add(name, unit, **({} if unit else {"type": type}))
+            fields = {} if unit else {"type": type}
+            if any(location):
+                fields["location"] = location[0]
+            catalog, id = catalog.add(name, unit, **fields)
         for item, part, mark in places:
             word = {**item.label.word, "component": id, "part": part.strip()[:MAX_NAME]}
             if mark != item.label.mark:

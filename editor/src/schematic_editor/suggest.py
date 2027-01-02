@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from schematic_ocr.glossary import WILLIAMS, Glossary, coil_number, letters
 
-from .catalog import SYMBOLS, guess_type, plain, sounds_like_unit, suggest_name
+from .catalog import SYMBOLS, guess_type, plain, sounds_like_unit, split_location, suggest_name
 
 # In points. Lettering is about 7 high on a scan at full size.
 ABOVE = 16  # the most space between a symbol and its name
@@ -62,6 +62,7 @@ class Suggestion:
     printed: str  # the lettering that says so
     box: tuple  # round that, in points
     sure: bool  # the lettering was checked, or read the same several times
+    location: str = ""  # in the machine, if that is printed too
     mark: str = ""  # for a wiper contact, what is printed beside it
 
 
@@ -340,7 +341,7 @@ def suggest(items, catalog, glossary):
     ]
     count = Counter(letters(line.text) for line in all_lines if RELAY.search(line.text))
     repeated = {name for name, times in count.items() if times > 1}
-    read = []
+    read, locations = [], {}
     for item in symbols:
         if item.label.word.get("component") or item.label.symbol == "contact":
             continue
@@ -358,7 +359,8 @@ def suggest(items, catalog, glossary):
         else:
             also = labels[0].also if len(labels) == 1 else []
             whole = SimpleNamespace(text=printed, also=also)
-            name = suggest_name(whole, glossary.expand(printed))
+            name, place = split_location(suggest_name(whole, glossary.expand(printed)))
+            locations[id(item)] = place
             sure = all(label.checked for label in labels)
         read.append((item, name, printed, _around([line.box for line in above]), sure))
     known = [entry["name"] for entry in catalog.entries.values()]
@@ -394,7 +396,8 @@ def suggest(items, catalog, glossary):
         name = settled[name]
         part = _part(item.label.symbol, name, used)
         used.add((plain(name), part.casefold()))
-        result.append(Suggestion(item, name, part, printed, box, name in good))
+        place = locations.get(id(item), "")
+        result.append(Suggestion(item, name, part, printed, box, name in good, place))
     banks.sort(key=lambda bank: bank[0][0][1].label.box[1])
     beside = values([item for item in symbols if item.label.symbol == "contact"], lettering)
     for row, name, printed, box, _sure in banks:
@@ -407,7 +410,7 @@ def suggest(items, catalog, glossary):
             used.add((plain(name), part.casefold()))
             # What it was given by hand counts, and so does having been left blank.
             mark = item.label.word.get("label", beside.get(id(item), ""))
-            result.append(Suggestion(item, name, part, printed, box, name in good, mark))
+            result.append(Suggestion(item, name, part, printed, box, name in good, mark=mark))
     return result
 
 

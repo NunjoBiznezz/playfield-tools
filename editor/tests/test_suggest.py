@@ -5,7 +5,8 @@ from PySide6.QtCore import Qt
 from test_editing import opened  # noqa: F401  (a fixture)
 
 from schematic_editor import components
-from schematic_editor.catalog import Catalog, in_words
+from schematic_editor.catalog import Catalog, in_words, split_location
+from schematic_editor.component_panel import NewComponentDialog
 from schematic_editor.labels import Label
 from schematic_editor.suggest import coil_number_in, suggest
 from schematic_editor.suggest_dialog import NAME, NOTE, SuggestDialog
@@ -262,3 +263,53 @@ def test_an_o_in_a_name_is_no_contact():
     assert not in_lettering(box, [label("O", 108, 100, 10).label])
     assert not in_lettering(box, [label("2", 112, 103, 8).label])  # printed against it
     assert not in_lettering(box, [label("DOOR", 200, 100).label])
+
+
+def test_where_it_is_is_not_part_of_the_name():
+    assert split_location("Trough Switch (Playfield)") == ("Trough Switch", "Playfield")
+    assert split_location("2nd Coin Relay (Latch)") == ("2nd Coin Relay (Latch)", "")
+    found, = suggest([label("TROUGH SW. (P.F.)", 100, 100), symbol("switch-open", 110, 110)],
+                     Catalog(), Glossary(WILLIAMS))
+    assert (found.name, found.part, found.location) == ("Trough Switch", "", "Playfield")
+
+
+def test_component_from_a_label_and_its_symbol(opened):  # noqa: F811
+    view, file = opened.view, opened.view.label_file
+    file.glossary = Glossary(WILLIAMS)
+    view.add_label(0, (300, 300, 400, 312), "TROUGH SW. (P.F.)")
+    printed = view.label_items[-1]
+    view.add_symbols([file.new_symbol(0, (340, 312, 360, 322), "switch-open")], [0])
+    drawn = view.label_items[-1]
+    for chosen in ([printed, drawn], [drawn]):  # the symbol alone finds its name too
+        view.select_items(chosen)
+        seen = []
+
+        def ask(name, labels, location, seen=seen):
+            dialog = NewComponentDialog(file.catalog, name, labels, None, location)
+            seen.append(dialog.choices())
+            return seen[0]
+
+        opened.ask_component = ask
+        opened._new_component()
+        made = view.label_file.catalog.entries[drawn.label.word["component"]]
+        assert (made["name"], made["type"], made["location"]) == (
+            "Trough Switch", "Switch", "Playfield")
+        assert ("component" in printed.label.word) == (printed in chosen)
+        view.undo_stack.undo()
+    opened.ask_suggestions = lambda found: SuggestDialog(
+        found, view.label_file.catalog, opened).chosen()
+    opened._suggest_components()
+    made = view.label_file.catalog.entries[drawn.label.word["component"]]
+    assert (made["name"], made["location"]) == ("Trough Switch", "Playfield")
+
+
+def test_double_click_to_rename(opened):  # noqa: F811
+    view, panel = opened.view, opened.components
+    id = components.create(view, "Piryer Relay", items=view.label_items[:1])
+    opened.docks["Components"].raise_()
+    panel.choose(id)
+    panel.tree.itemDoubleClicked.emit(panel._rows[id], 0)
+    assert panel.details.name.selectedText() == "Piryer Relay"
+    panel.details.name.setText("Player Relay")
+    panel.details.name.editingFinished.emit()
+    assert view.label_file.catalog.entries[id]["name"] == "Player Relay"

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from .catalog import by_name, guess_type, sounds_like_unit
 
 NAME, PART, NOTE, MARK = range(4)
+LOCATION = Qt.ItemDataRole.UserRole + 1
 PAD = 8  # pixels of the page shown round each
 WIDEST, HIGHEST = 300, 90  # of a picture, on the screen
 
@@ -73,6 +74,8 @@ class SuggestDialog(QDialog):
         self._symbols = []
         for name in sorted(groups, key=lambda name: by_name({"name": name})):
             group = QTreeWidgetItem([name])
+            places = {suggestion.location for suggestion, _page, _scale in groups[name]} - {""}
+            group.setData(NAME, LOCATION, places.pop() if len(places) == 1 else "")
             group.setFlags(every | Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsAutoTristate)
             font = group.font(NAME)
             font.setBold(True)
@@ -138,6 +141,8 @@ class SuggestDialog(QDialog):
             note = "New unit"
         else:
             note = " ".join(["New", type_for(name, self._kinds(group)).lower()]).strip()
+        if (place := group.data(NAME, LOCATION)) and note.startswith("New"):
+            note += f", {place.lower()}"
         group.setText(NOTE, note)
 
     def _changed(self, row, column):
@@ -148,12 +153,12 @@ class SuggestDialog(QDialog):
         self._count()
 
     def _count(self):
-        total = sum(len(places) for _name, _type, places in self.chosen())
+        total = sum(len(places) for _name, _type, places, _location in self.chosen())
         self.add_button.setText(f"Add {total}")
         self.add_button.setEnabled(total > 0)
 
     def chosen(self):
-        """[(component name, type, [(symbol, part, label)])] of the ticked ones."""
+        """[(component name, type, [(symbol, part, label)], location)] of the ticked ones."""
         result = []
         for group in self._groups():
             name = group.text(NAME).strip()
@@ -163,5 +168,6 @@ class SuggestDialog(QDialog):
                 if row.checkState(NAME) == Qt.CheckState.Checked
             ]
             if name and places:
-                result.append((name, type_for(name, self._kinds(group)), places))
+                location = group.data(NAME, LOCATION) or ""
+                result.append((name, type_for(name, self._kinds(group)), places, location))
         return result

@@ -7,6 +7,8 @@ of. The format is described in schematic_ocr.pdfdata; components.py makes the ch
 
 import re
 
+from schematic_ocr.glossary import letters
+
 TYPES = ("Relay", "Coil", "Switch", "Lamp", "Motor", "Fuse", "Transformer")
 LOCATIONS = ("Playfield", "Backbox", "Bottom panel", "Cabinet", "Coin door")
 PARTS = ("Coil", "Switch A", "Switch B", "Switch C", "Switch D")
@@ -49,6 +51,16 @@ def by_name(entry):
 def _last_word(name):
     words = [word for word in re.findall(r"[a-z]+", name.casefold()) if len(word) > 1]
     return words[-1] if words else ""
+
+
+def split_location(name):
+    """(name without where it is, the location): Trough Switch (Playfield) is two things."""
+    match = re.fullmatch(r"(.*\S)\s*\(([^()]*)\)[\s.]*", name)
+    if match:
+        for place in LOCATIONS:
+            if letters(place) == letters(match[2]):
+                return match[1].strip(" .,"), place
+    return name, ""
 
 
 def guess_type(name):
