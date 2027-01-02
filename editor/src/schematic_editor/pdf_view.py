@@ -582,6 +582,17 @@ class PdfView(QGraphicsView):
     def edit_label(self, item, text, also):
         self.undo_stack.push(ChangeLabels(self, "Edit Label", [(item, item.label.edited(text, also))]))
 
+    def replace_texts(self, changes, checked, text="Replace"):
+        """Change what many labels say; `changes` is [(item, text)]. They only count as checked
+        from then on if `checked`, since there may be more wrong with them."""
+        words = []
+        for item, new in changes:
+            word = item.label.edited(new, item.label.also)
+            if not checked and not item.label.checked:
+                word = {**item.label.word, "text": new}
+            words.append((item, word))
+        self.undo_stack.push(ChangeLabels(self, text, words))
+
     def mark_checked(self):
         items = [item for item in self.selected_items() if self.needs_check(item)]
         if items:

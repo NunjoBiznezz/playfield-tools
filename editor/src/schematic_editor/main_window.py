@@ -34,9 +34,11 @@ from .component_panel import ComponentsPanel, NewComponentDialog
 from .find import FindBar, matches
 from .glossary_panel import GlossaryPanel, add_entries
 from .labels import LabelFile, SaveError
+from .misreadings import find_misreadings
 from .ocr import OcrDialog, OcrJob, missing_tools
 from .panels import OutputPanel, PagesPanel, Placeholder, PropertiesPanel
 from .pdf_view import PdfView
+from .replace import ReplaceDialog, replaced
 from .suggest import suggest
 from .suggest_dialog import SuggestDialog, page_picture
 from .symbol_search import Search, SymbolReview, in_lettering
@@ -75,6 +77,7 @@ class MainWindow(QMainWindow):
         self.find_bar.changed.connect(lambda: self._find(0))
         self.find_bar.step.connect(self._find)
         self.find_bar.closed.connect(self._close_find)
+        self.find_bar.replace_wanted.connect(self._replace)
         column.addWidget(self.find_bar)
         column.addWidget(self.stack)
         self.setCentralWidget(middle)
@@ -236,6 +239,7 @@ class MainWindow(QMainWindow):
         edit.addSeparator()
         add(edit, "&Find...", self._open_find, std.Find, needs_labels=True)
         add(edit, "Find &Next", lambda: self._find(1), std.FindNext, needs_labels=True)
+        add(edit, "&Replace...", lambda: self._open_find(True), "Ctrl+Alt+F", needs_labels=True)
         add(edit, "Find Pre&vious", lambda: self._find(-1), std.FindPrevious, needs_labels=True)
         add(edit, "Find and &Replace...")
 
@@ -276,6 +280,9 @@ class MainWindow(QMainWindow):
         )
         self.similar_action = add(
             schematic, "&Find Similar Symbols...", self._find_similar, "F", needs_labels=True
+        )
+        add(
+            schematic, "Correct &Misreadings...", self._correct_misreadings, needs_labels=True
         )
         add(
             schematic, "S&uggest Components...", self._suggest_components, needs_labels=True
@@ -956,11 +963,52 @@ class MainWindow(QMainWindow):
 
     # --- finding ---------------------------------------------------------
 
-    def _open_find(self):
+    def _open_find(self, replace=False):
         if not self.show_labels.isChecked():
             self.show_labels.trigger()
-        self.find_bar.open()
+        self.find_bar.open(replace)
         self._update_found()
+
+    def _replace(self):
+        """Put other text for what is being looked for, in all labels that have it."""
+        self._commit()
+        bar, view = self.find_bar, self.view
+        if not view or not view.label_file:
+            return
+        wanted, new, whole = bar.box.text(), bar.new_box.text(), bar.whole_words.isChecked()
+        found = []
+        for item in view.label_items:
+            after = replaced(item.label.text, wanted, new, whole)
+            if after != item.label.text:
+                found.append((item, after, True))
+        if not found:
+            hint = " as a whole word" if whole else ""
+            self.statusBar().showMessage(f"No printed text has “{wanted}”{hint}", 8000)
+            return
+        self._change_texts(found, "Replace")
+
+    def _correct_misreadings(self):
+        self._commit()
+        view = self.view
+        found = find_misreadings(view.label_items, view.label_file.glossary)
+        if not found:
+            self.statusBar().showMessage("No likely misreadings in labels not checked yet", 8000)
+            return
+        found.sort(key=lambda one: not one[2])  # the sure ones first
+        self._change_texts(found, "Correct Misreadings")
+
+    def _change_texts(self, found, title):
+        answer = self.ask_texts(found, title)
+        if answer:
+            changes, checked = answer
+            self.view.replace_texts(changes, checked, title)
+            self.statusBar().showMessage(f"Changed {len(changes)} labels", 8000)
+
+    def ask_texts(self, found, title):
+        dialog = ReplaceDialog(self.view.label_file, found, self, title)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.chosen(), dialog.checked.isChecked()
 
     def _close_find(self):
         self.find_bar.hide()
