@@ -19,6 +19,8 @@ SYMBOLS = {
     "coil": "Coil",
     "switch-open": "Switch, normally open",
     "switch-closed": "Switch, normally closed",
+    # M-B: one long leaf that opens one contact and closes another. Drawn as two in one.
+    "switch-both": "Switch, make-break",
     # One of the copper contacts on the board of a stepper unit that its wiper passes over.
     "contact": "Wiper contact",
     "lamp": "Lamp",

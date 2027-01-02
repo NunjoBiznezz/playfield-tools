@@ -63,6 +63,8 @@ Tests: `pytest`
 - Schematic > Suggest Components names every symbol by the label above it, makes the
   components, and gives each its part: Gate Relay, Coil; Gate Relay, Switch A. Check
   them against the pictures first. It works best once the labels have been checked
+- A make-break (M-B) is drawn as an open and a closed switch with one long leaf. Mark it as
+  one symbol, with the box round both halves. It replaces halves that were marked singly
 - Wiper contacts (the little circles of a match, ball count or drum unit) are linked to
   the unit named beside their row and numbered along it: Ball Count Unit, Contact A3. To find them, draw the box round just
   the circle. Each gets the number or letter printed beside it as its label, which can be

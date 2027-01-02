@@ -872,6 +872,8 @@ class MainWindow(QMainWindow):
         known = [
             item.label.word["box"] for item in view.label_items
             if item.label.symbol and item.parentItem() is page
+            # Marked as one or two single ones, a make-break is still to be found.
+            and (chosen[0].label.symbol != "switch-both" or item.label.symbol == "switch-both")
         ]
         self.search = Search(
             view, page.number, view.label_file.page_image(page.number),
