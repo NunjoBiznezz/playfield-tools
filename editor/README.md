@@ -75,6 +75,9 @@ Tests: `pytest`
 - The Coils panel reads the coil location tables printed on the schematic and checks each
   line against the coils that are marked: whether there is one by that name, and whether
   it is in the square that the table says. It can also name a coil from the table
+- Schematic > Correct Misreadings finds likely OCR mistakes in all labels that aren't
+  checked yet, such as PESET for RESET, and shows each with its picture to approve. Edit >
+  Replace does the same for one text of your own. Either is one undo step
 - Next Label to Check (N) also stops at what looks like a wire color but isn't in the
   color table, such as P-O for R-O, even if it is marked checked. Mark Checked says it is
   right as it is
@@ -116,6 +119,8 @@ Greyed-out menu items and tools are placeholders for features not built yet.
 | `find_symbols.py` | Finding what looks like a marked symbol (no Qt in it) |
 | `symbol_search.py` | Find Similar: running that, and checking the finds |
 | `grid.py` | The grid printed round the edge (no Qt in it) |
+| `misreadings.py` | Spotting words that OCR got wrong (no Qt in it) |
+| `replace.py` | Replace, and the list to approve changes in |
 | `coil_tables.py` | Reading the coil location tables and checking them (no Qt in it) |
 | `coil_panel.py` | The Coils panel |
 | `suggest.py` | Working out what each symbol belongs to (no Qt in it) |
