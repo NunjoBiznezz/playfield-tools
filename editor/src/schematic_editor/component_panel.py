@@ -215,6 +215,8 @@ class ComponentsPanel(QWidget):
         self.tree.setHeaderHidden(True)
         self.tree.currentItemChanged.connect(lambda item, _old: self._chosen(item))
         self.tree.itemClicked.connect(lambda item, _column: self._clicked(item))
+        self.tree.setExpandsOnDoubleClick(False)
+        self.tree.itemDoubleClicked.connect(lambda item, _column: self._rename(item))
         self.tree.itemExpanded.connect(lambda item: self._remember(item, True))
         self.tree.itemCollapsed.connect(lambda item: self._remember(item, False))
         self.tree.delete_wanted.connect(self.delete_current)
@@ -377,6 +379,12 @@ class ComponentsPanel(QWidget):
         self._followed = False
         self._show_current(go=kind == "entry")
 
+    def _rename(self, row):
+        """Double-clicking a component goes to its name, ready to type another."""
+        if row in self._rows.values() and self.details.isVisibleTo(self):
+            self.details.name.setFocus()
+            self.details.name.selectAll()
+
     def _clicked(self, row):
         kind, _, rest = row.data(0, KEY).partition(" ")
         if kind == "place":
@@ -435,7 +443,7 @@ class ComponentsPanel(QWidget):
 
 
 class NewComponentDialog(QDialog):
-    def __init__(self, catalog, name="", labels=0, parent=None):
+    def __init__(self, catalog, name="", labels=0, parent=None, location=""):
         super().__init__(parent)
         self.catalog = catalog
         self.setWindowTitle("New Component")
@@ -449,7 +457,7 @@ class NewComponentDialog(QDialog):
         self.unit = PickOrType("None")
         self.unit.show_choice("", unit_names(catalog))
         self.location = LocationBox()
-        self.location.show_location("")
+        self.location.show_location(location)
         self.hint = QLabel(wordWrap=True)
         form.addRow("Name", self.name)
         form.addRow("", self.is_unit)

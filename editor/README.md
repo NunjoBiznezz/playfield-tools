@@ -85,6 +85,9 @@ Tests: `pytest`
   out from the grid marks, the letters and numbers along the edges, which have a brown
   outline. Tick or untick Grid mark in Properties where one was missed or taken wrongly. Ticking it
   for one that was misread also corrects its text, once enough others are right
+- A component is best made from its label and its symbol together: select both, then
+  Schematic > New Component. TROUGH SW. (P.F.) gives a Trough Switch on the playfield.
+  Double-click a component in the list to rename it
 - Names, parts and other names are searchable in the saved PDF, in any viewer
 - Right-click a label for the things you can do with it
 - Checking: N goes to the next unchecked label, the unsure and doubtful ones

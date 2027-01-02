@@ -274,7 +274,7 @@ def test_new_component(opened):  # noqa: F811
     seen = []
     answer = {"name": "Tilt Relay", "unit": False, "type": "Relay", "unit_name": "Relay Bank Unit",
               "location": "Bottom panel"}
-    opened.ask_component = lambda name, labels: seen.append((name, labels)) or answer
+    opened.ask_component = lambda name, labels, location: seen.append((name, labels)) or answer
     opened.view.select_items(opened.view.label_items[:2])
     opened.new_component_action.trigger()
     assert seen[0][1] == 2

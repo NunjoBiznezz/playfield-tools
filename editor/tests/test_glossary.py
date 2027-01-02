@@ -139,7 +139,7 @@ def test_copy_from_another_pdf(listed, labelled, pdf, tmp_path):
 
 def test_component_names_use_it(listed):
     seen = []
-    listed.ask_component = lambda name, labels: seen.append(name)
+    listed.ask_component = lambda name, labels, location: seen.append(name)
     listed.view.edit_label(listed.view.label_items[1], "L. FLIPPER SW.", [])
     pick(listed, 1)
     listed._new_component()
