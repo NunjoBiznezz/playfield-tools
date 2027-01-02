@@ -113,7 +113,7 @@ def test_choosing_from_the_real_menu(opened, popups):
     drag(opened.view, (300, 200), (330, 220))
     menu, = opened.app_popups()
     QTest.mouseClick(menu, Qt.MouseButton.LeftButton,
-                     pos=menu.actionGeometry(menu.actions()[4]).center())
+                     pos=menu.actionGeometry(menu.actions()[5]).center())
     QTest.qWait(30)
     assert [item.label.symbol for item in symbols(opened)] == ["lamp"]
 
@@ -228,7 +228,7 @@ def test_change_labels_to_symbols(opened):
     view = opened.view
     before = [item.label.word for item in view.label_items]
     view.select_items(view.label_items[1:3])
-    opened.properties.symbol_button.menu().actions()[3].trigger()
+    opened.properties.symbol_button.menu().actions()[4].trigger()
     assert [item.label.symbol for item in view.label_items] == ["", "contact", "contact"]
     assert view.label_items[1].label.word["box"] == before[1]["box"]
     assert opened.properties.symbol.isVisibleTo(opened.properties)
@@ -293,3 +293,19 @@ def test_labels_made_into_contacts_keep_or_find_their_label(opened):
     view.select_items([circle, seven])
     view.make_symbols("contact")
     assert (circle.label.mark, seven.label.mark) == ("18", "7") and number.label.text == "18"
+
+
+def test_make_break_replaces_its_halves(opened):
+    view, file = opened.view, opened.view.label_file
+    halves = [((300, 300, 312, 310), "switch-open"), ((300, 312, 312, 322), "switch-closed"),
+              ((300, 340, 312, 350), "switch-open")]
+    view.add_symbols([file.new_symbol(0, box, kind) for box, kind in halves], [0] * 3)
+    id = components.create(view, "Change Relay", type="Relay", items=symbols(opened)[:1])
+    components.set_part(view, symbols(opened)[:1], "Switch B")
+    view.add_symbols([file.new_symbol(0, (298, 298, 314, 324), "switch-both")], [0])
+    other, both = symbols(opened)
+    assert (other.label.symbol, both.label.symbol) == ("switch-open", "switch-both")
+    assert both.label.word["component"] == id and both.label.word["part"] == "Switch B"
+    assert both.toolTip().startswith("Switch, make-break")
+    view.undo_stack.undo()
+    assert len(symbols(opened)) == 3

@@ -853,16 +853,29 @@ class PdfView(QGraphicsView):
         """Add symbols in one undo step, each on the page with the number beside it."""
         items = [LabelItem(label, self.pages[page]) for label, page in zip(labels, pages)]
         text = "Add Symbol" if len(items) == 1 else "Add Symbols"
-        # A circle that OCR took for an O is now this instead.
-        old = [
-            other for other in self.label_items
-            if is_circle(other.label.text) and any(
-                item.label.symbol == "contact" and item.parentItem() is other.parentItem()
-                and item.rect.contains(other.rect.center()) for item in items
-            )
-        ]
+        old = []
+        for other in self.label_items:
+            for item in items:
+                if (item.parentItem() is other.parentItem()
+                        and item.rect.contains(other.rect.center())
+                        and self._takes_the_place(item, other)):
+                    old.append(other)
+                    break
         self._mark_contacts(items, old)
         self.undo_stack.push(ReplaceLabels(self, text, old=old, new=items, select=select))
+
+    @staticmethod
+    def _takes_the_place(item, other):
+        """Whether a new symbol is instead of something that is there. Keeps what that belonged
+        to."""
+        kind = item.label.symbol
+        if kind == "contact":  # a circle that OCR took for an O
+            return is_circle(other.label.text)
+        if kind != "switch-both" or other.label.symbol not in ("switch-open", "switch-closed"):
+            return False
+        kept = {k: other.label.word[k] for k in ("component", "part") if k in other.label.word}
+        item.label.word = {**kept, **item.label.word}  # the upper half, if both had some
+        return True
 
     def _marks(self, page, contacts, without=()):
         """What is printed beside wiper contacts on a page; see values. The ones that are there

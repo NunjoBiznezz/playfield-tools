@@ -313,3 +313,8 @@ def test_double_click_to_rename(opened):  # noqa: F811
     panel.details.name.setText("Player Relay")
     panel.details.name.editingFinished.emit()
     assert view.label_file.catalog.entries[id]["name"] == "Player Relay"
+
+
+def test_make_break_is_one_switch_of_its_relay():
+    assert names([label("CHANGE RE", 100, 100), symbol("switch-both", 110, 110)]) == [
+        ("Change Relay", "Switch A", True)]
