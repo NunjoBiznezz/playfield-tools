@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 import pikepdf
 from pikepdf import Array, Dictionary, Name, OutlineItem
+from PIL import Image
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
@@ -22,7 +24,8 @@ LEAD = 150, 110  # points of the sheet shown left of and above what a jump goes 
 REACH = 2  # points that a link is larger than its symbol
 PAPER = 612, 792
 MARGIN = 54
-SIZE, LINE = 9.5, 13
+SIZE = 9.5
+TAG = 6  # size of the letters of switches on the sheet
 PLURALS = {"Switch": "Switches", "Fuse": "Fuses"}
 
 
@@ -91,13 +94,74 @@ def _order(place):
     return place.kind != "coil", [(isinstance(t, str), t) for t in natural], place.page, place.box[1]
 
 
-def _index_pages(listed):
+TILE = 120, 58  # of a picture in the index
+SHOWN = 168  # points of the sheet across one
+GAP = 8
+DOTS = 2.2  # of a picture, to a point of the index
+TINT = 0.1, 0.3, 0.7
+
+
+@dataclass
+class Tile:
+    """A picture in the index: one place, or a row of wiper contacts."""
+
+    place: Place  # where a click goes
+    title: str
+    boxes: list
+
+
+def _tiles(one):
+    """The places of a component as pictures. Wiper contacts share one for each row."""
+    tiles, rows = [], {}
+    for place in one.places:
+        row = re.fullmatch(r"(Contact [A-Z]+)(\d+)(?: \(.*\))?", place.title)
+        if place.kind != "contact" or not row:
+            tiles.append(Tile(place, place.title, [place.box]))
+        elif row[1] in rows:
+            tile = rows[row[1]]
+            tile.boxes.append(place.box)
+            tile.title = f"{tile.title.split(chr(8211))[0]}{chr(8211)}{row[2]}"
+        else:
+            rows[row[1]] = Tile(place, f"{row[1]}{row[2]}", [place.box])
+            tiles.append(rows[row[1]])
+    return tiles
+
+
+def _cut(images, file, tile):
+    """(picture, [boxes in it, as parts of its width and height]) for a tile."""
+    page = tile.place.page
+    if page not in images:
+        images[page] = Image.fromarray(file.page_image(page))
+    sheet, scale = images[page], file.dpi / 72
+    x0, y0, x1, y1 = zip(*tile.boxes)
+    x0, y0, x1, y1 = min(x0), min(y0), max(x1), max(y1)
+    across = max(SHOWN, x1 - x0 + 30, (y1 - y0 + 24) * TILE[0] / TILE[1])
+    down = across * TILE[1] / TILE[0]
+    left, top = (x0 + x1 - across) / 2, (y0 + y1 - down) / 2 - min(8, down / 12)
+    part = [round(v * scale) for v in (left, top, left + across, top + down)]
+    cut = Image.new("L", (part[2] - part[0], part[3] - part[1]), 255)
+    inside = (max(part[0], 0), max(part[1], 0), min(part[2], sheet.width), min(part[3], sheet.height))
+    cut.paste(sheet.crop(inside), (inside[0] - part[0], inside[1] - part[1]))
+    cut = cut.resize((round(TILE[0] * DOTS), round(TILE[1] * DOTS)), Image.LANCZOS)
+    boxes = [((a - left) / across, (b - top) / down, (c - left) / across, (d - top) / down)
+             for a, b, c, d in tile.boxes]
+    return cut, boxes
+
+
+def _jpeg(image):
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=55)
+    out.seek(0)
+    return ImageReader(out)
+
+
+def _index_pages(listed, file):
     """The index as a PDF, [(page, box, place)] for its links, and {id(one): (page, top)}."""
-    buffer = io.BytesIO()
+    buffer, images = io.BytesIO(), {}
     paper = canvas.Canvas(buffer, pagesize=PAPER)
     links, entries = [], {}
     page, y = 0, MARGIN
-    right = PAPER[0] - MARGIN
+    each = (PAPER[0] - 2 * MARGIN + GAP) // (TILE[0] + GAP)
 
     def write(x, y, text, font="Helvetica", size=SIZE, color=(0.1, 0.1, 0.1)):
         paper.setFont(font, size)
@@ -105,53 +169,89 @@ def _index_pages(listed):
         paper.drawString(x, PAPER[1] - y, text)
         return stringWidth(text, font, size)
 
-    write(MARGIN, y + 8, "Components", "Helvetica-Bold", 18)
-    write(MARGIN, y + 26, "Click a place to go there on the schematic. Made by Schematic Editor.",
-          size=8.5, color=(0.4, 0.4, 0.4))
-    y += 54
-    for one in listed:
-        chips, x, rows = [], MARGIN + 12, 0
-        for place in one.places:
-            text = f"{place.title}  {place.where}".strip()
-            width = stringWidth(text, "Helvetica", SIZE)
-            if x + width > right:
-                x, rows = MARGIN + 12, rows + 1
-            chips.append((x, rows, width, text, place))
-            x += width + 16
-        needed = LINE * (rows + 2) + 5
-        if y + min(needed, 300) > PAPER[1] - MARGIN:
-            paper.showPage()
-            page, y = page + 1, MARGIN
-        entries[id(one)] = page, y - 10
-        width = write(MARGIN, y, one.name, "Helvetica-Bold", 10.5)
+    def heading(one, more=False):
+        width = write(MARGIN, y, one.name + (" (continued)" if more else ""), "Helvetica-Bold", 10.5)
         kind = "Unit" if one.unit else one.entry.get("type", "")
         number = one.coil.number if one.coil else ""
         write(MARGIN + width + 10, y,
-              "  \u00b7  ".join(filter(None, [kind, one.entry.get("location", ""), number])),
+              "  ·  ".join(filter(None, [kind, one.entry.get("location", ""), number])),
               size=8.5, color=(0.4, 0.4, 0.4))
-        y += LINE
-        last = 0
-        for x, row, width, text, place in chips:
-            y += LINE * (row - last)
-            last = row
-            if y > PAPER[1] - MARGIN:
+
+    write(MARGIN, y + 8, "Components", "Helvetica-Bold", 18)
+    write(MARGIN, y + 26, "Click a picture to go there on the schematic. Made by Schematic Editor.",
+          size=8.5, color=(0.4, 0.4, 0.4))
+    y += 50
+    high = TILE[1] + 13
+    for one in listed:
+        tiles = _tiles(one)
+        if y + 8 + high > PAPER[1] - MARGIN:
+            paper.showPage()
+            page, y = page + 1, MARGIN
+        entries[id(one)] = page, y - 12
+        heading(one)
+        y += 7
+        for n in range(0, len(tiles), int(each)):
+            if y + high > PAPER[1] - MARGIN + 6:
                 paper.showPage()
                 page, y = page + 1, MARGIN
-            write(x, y, text, color=(0.1, 0.3, 0.7))
-            links.append((page, (x - 2, y - 9, x + width + 2, y + 3), place))
-        y += LINE + 5
+                heading(one, more=True)
+                y += 7
+            for at, tile in enumerate(tiles[n:n + int(each)]):
+                x = MARGIN + at * (TILE[0] + GAP)
+                cut, boxes = _cut(images, file, tile)
+                paper.drawImage(_jpeg(cut), x, PAPER[1] - y - TILE[1], *TILE)
+                paper.setLineWidth(0.4)
+                paper.setStrokeColorRGB(0.75, 0.75, 0.75)
+                paper.rect(x, PAPER[1] - y - TILE[1], *TILE)
+                paper.setLineWidth(0.9)
+                paper.setStrokeColorRGB(*TINT)
+                for a, b, c, d in boxes:
+                    paper.rect(x + a * TILE[0], PAPER[1] - y - d * TILE[1],
+                               (c - a) * TILE[0], (d - b) * TILE[1])
+                write(x, y + TILE[1] + 9, f"{tile.title}  {tile.place.where}".strip(),
+                      size=8, color=TINT)
+                links.append((page, (x, y, x + TILE[0], y + high - 2), tile.place))
+            y += high
+        y += 14
     paper.save()
     return buffer.getvalue(), links, entries
 
 
-def add_navigation(pdf, file, zoom=None):
+def _tags(page, listed, number):
+    """Outlines round what belongs to a component, and the letter of each switch, as a PDF page to lay over the sheet."""
+    left, bottom, right, top = (float(v) for v in page.mediabox)
+    buffer = io.BytesIO()
+    paper = canvas.Canvas(buffer, pagesize=(right - left, top - bottom))
+    paper.setLineWidth(0.5)
+    for one in listed:
+        for place in one.places:
+            if place.page != number:
+                continue
+            x0, y0, x1, y1 = place.box
+            paper.setStrokeColorRGB(*TINT)
+            paper.setFillColorRGB(*TINT)
+            paper.rect(x0 - 1, top - bottom - y1 - 1, x1 - x0 + 2, y1 - y0 + 2)
+            letter = re.fullmatch(r"Switch ([A-Z]{1,2})", place.title)
+            if letter:  # the rest is printed beside it
+                paper.setFont("Helvetica-Bold", TAG)
+                paper.drawString(x1 + 2.5, top - bottom - y1 - 1, letter[1])
+    paper.showPage()
+    paper.save()
+    return buffer.getvalue()
+
+
+def add_navigation(pdf, file, zoom=None, tags=True):
     """Add bookmarks, links and an index to an open pikepdf `pdf` of the labels in `file`.
     `zoom` is how large a jump shows the sheet, if the viewer goes by that; None leaves it."""
     listed = listing(file)
     if not listed:
         return
     sheets = len(pdf.pages)
-    index, index_links, entries = _index_pages(listed)
+    index, index_links, entries = _index_pages(listed, file)
+    for number in range(sheets if tags else 0):
+        page = pdf.pages[number]
+        with pikepdf.open(io.BytesIO(_tags(page, listed, number))) as made:
+            page.add_overlay(made.pages[0])
     with pikepdf.open(io.BytesIO(index)) as made:
         pdf.pages.extend(made.pages)
 
