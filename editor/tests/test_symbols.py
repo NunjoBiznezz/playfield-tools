@@ -1,8 +1,8 @@
 import shutil
 
 import pytest
-from PySide6.QtCore import QBuffer, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPen
+from PySide6.QtCore import QBuffer, QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 from test_editing import opened, pick, words  # noqa: F401  (opened is a fixture)
@@ -121,9 +121,6 @@ def test_choosing_from_the_real_menu(opened, popups):
 def test_a_symbol_is_not_lettering(opened, popups):
     add(opened, (300, 200), (330, 220), "Lamp")
     view = opened.view
-    before = symbols(opened)[0].label.word
-    view.turn_selected()
-    assert symbols(opened)[0].label.word == before
     for item in view.label_items[:1] + symbols(opened):
         item.setSelected(True)
     assert "can't be joined" in view.join_problem()
@@ -309,3 +306,47 @@ def test_make_break_replaces_its_halves(opened):
     assert both.toolTip().startswith("Switch, make-break")
     view.undo_stack.undo()
     assert len(symbols(opened)) == 3
+
+
+def test_a_symbol_can_be_turned(opened):
+    """Its own label may run down the page: TILT in a lamp."""
+    view, panel = opened.view, opened.properties
+    label = view.label_items[0]
+    view.select_items([label])
+    view.turn_selected(90)
+    view.make_symbols("lamp")
+    assert label.label.rotation == 90 and label.label.mark
+    assert panel.direction.isVisibleTo(panel) and panel.direction.currentData() == 90
+    view.turn_selected(0)
+    assert label.label.rotation == 0
+
+
+def test_handles_with_the_symbol_tool_after_a_click(opened, popups):
+    view = opened.view
+    add(opened, (300, 200), (330, 220), "Lamp")
+    lamp, = symbols(opened)
+    corner = view._on_screen(lamp).bottomRight().toPoint()
+    # Just drawn: another one can start right at its corner.
+    assert lamp.isSelected() and view._side_at(corner) is None
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton,
+                     pos=view._on_screen(lamp).center().toPoint())
+    QTest.qWait(20)
+    assert view._side_at(corner) == "se" and len(symbols(opened)) == 1
+    before = lamp.rect.width()
+    view.grab()  # draws the handles
+    view.mousePressEvent(mouse("MouseButtonPress", corner))
+    view.mouseMoveEvent(mouse("MouseMove", corner + QPoint(20, 10)))
+    view.mouseReleaseEvent(mouse("MouseButtonRelease", corner + QPoint(20, 10)))
+    assert lamp.rect.width() > before and len(symbols(opened)) == 1
+    assert not opened.app_popups()
+    opened.tool_actions["Select"].trigger()
+    view.select_items([])
+    view.select_items([lamp])
+    assert view._side_at(view._on_screen(lamp).bottomRight().toPoint()) == "se"
+
+
+def mouse(kind, at):
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    return QMouseEvent(
+        getattr(QEvent.Type, kind), QPointF(at), none if kind == "MouseMove" else left,
+        none if kind == "MouseButtonRelease" else left, Qt.KeyboardModifier.NoModifier)

@@ -323,6 +323,7 @@ class PdfView(QGraphicsView):
         )
 
         self._all = self.scene().sceneRect()
+        self._clicked = None  # the label that was last clicked; see _with_handles
         self._held = None  # the scene point zoom_at last kept still
 
         self._settle = QTimer(self, singleShot=True, interval=SETTLE_MS)
@@ -657,6 +658,8 @@ class PdfView(QGraphicsView):
     def _click(self, position, modifiers):
         """Select what was clicked. With Shift or Cmd, add it or take it away."""
         item = self.itemAt(position)
+        self._clicked = item if isinstance(item, LabelItem) else None
+        self.viewport().update()  # it may have handles now
         adding = modifiers & (
             Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier
         )
@@ -671,8 +674,6 @@ class PdfView(QGraphicsView):
         following = {0: 270, 270: 90, 90: 180, 180: 0}  # as in the browser editor
         changes = []
         for item in self.selected_items():
-            if item.label.symbol:
-                continue
             new = following[item.label.rotation] if rotation is None else rotation
             if new != item.label.rotation:
                 changes.append((item, item.label.turned(new)))
@@ -685,6 +686,16 @@ class PdfView(QGraphicsView):
         items = self.selected_items()
         return items[0] if len(items) == 1 else None
 
+    def _with_handles(self):
+        """The selected box, if it can be resized now. With a tool that draws, only after it was
+        clicked: the next box often starts right at the edge of the one just drawn."""
+        item = self._only_selected()
+        if self._redrawing is not None or (
+            self._tool in DRAWING and (item is not self._clicked or self._draft is not None)
+        ):
+            return None
+        return item
+
     def _on_screen(self, item):
         return QRectF(self.mapFromScene(item.mapRectToScene(item.rect)).boundingRect())
 
@@ -692,8 +703,8 @@ class PdfView(QGraphicsView):
         """The part of the selected box under the mouse: sides such as "n" or "se",
         "move" for the inside, or None. Moving needs the Select tool, so that a drag
         in the Pan tool always pans unless it starts on an edge."""
-        item = self._only_selected()
-        if item is None or self._tool in DRAWING or self._redrawing is not None:
+        item = self._with_handles()
+        if item is None:
             return None
         box = self._on_screen(item)
         x, y = position.x(), position.y()
@@ -767,7 +778,7 @@ class PdfView(QGraphicsView):
 
     def _show_cursor(self, side=None):
         shapes = Qt.CursorShape
-        if self._redrawing is not None or self._tool in DRAWING:
+        if self._redrawing is not None or (self._tool in DRAWING and not side):
             shape = shapes.CrossCursor
         elif side == "move":
             shape = shapes.SizeAllCursor
@@ -786,8 +797,8 @@ class PdfView(QGraphicsView):
 
     def drawForeground(self, painter, rect):
         """Handles on the selected box."""
-        item = self._only_selected()
-        if item is None or self._tool in DRAWING or self._redrawing is not None:
+        item = self._with_handles()
+        if item is None:
             return
         box = self._on_screen(item)
         painter.save()
